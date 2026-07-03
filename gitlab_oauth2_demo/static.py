@@ -645,12 +645,19 @@ function renderLiveSuccess(data) {
       '<button class=\"btn btn-warning\" id=\"btn-branch-demo\" data-project-id=\"' + data.projects[0].id + '\">创建临时分支并删除</button>' +
       '<div id=\"branch-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
   }
+  if (data.full_demo_available) {
+    html += '<div style=\"margin-top:0.75rem\">' +
+      '<button class=\"btn btn-warning\" id=\"btn-full-demo\">执行综合 CRUD 演示</button>' +
+      '<div id=\"full-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
+  }
   html += '</div>';
   document.getElementById('live-result').innerHTML = html;
   var starDemoBtn = document.getElementById('btn-star-demo');
   if (starDemoBtn) { starDemoBtn.onclick = runStarDemo; }
   var branchDemoBtn = document.getElementById('btn-branch-demo');
   if (branchDemoBtn) { branchDemoBtn.onclick = runBranchDemo; }
+  var fullDemoBtn = document.getElementById('btn-full-demo');
+  if (fullDemoBtn) { fullDemoBtn.onclick = runFullDemo; }
   var btn = document.getElementById('btn-authorize');
   if (btn) { btn.disabled = false; btn.textContent = '重新授权'; }
 }
@@ -694,6 +701,53 @@ function runBranchDemo() {
   }).finally(function() {
     btn.disabled = false;
     btn.textContent = '再次创建临时分支并删除';
+  });
+}
+
+function renderOperationTable(title, items) {
+  var html = '<h4 style="margin:1rem 0 0.5rem">' + escapeHtml(title) + '</h4>';
+  if (!items || !items.length) {
+    return html + '<div class="suggestion">无记录</div>';
+  }
+  html += '<table><tr><th>步骤</th><th>状态</th><th>详情</th></tr>';
+  items.forEach(function(item) {
+    var status = item.status === 'ok' ? '成功' : '失败';
+    html += '<tr><td>' + escapeHtml(item.step || '') + '</td><td>' + status + '</td><td>' +
+      escapeHtml(item.detail || '') + '</td></tr>';
+  });
+  html += '</table>';
+  return html;
+}
+
+function renderFullDemoResult(data) {
+  var html = '<div class="sim-summary">' + escapeHtml(data.summary || '综合演示已执行') + '</div>';
+  html += renderOperationTable('操作步骤', data.operations || []);
+  html += renderOperationTable('清理步骤', data.cleanup || []);
+  if (data.suggestion) {
+    html += '<div class="suggestion">' + escapeHtml(data.suggestion) + '</div>';
+  }
+  return html;
+}
+
+function runFullDemo() {
+  var btn = document.getElementById('btn-full-demo');
+  var resultBox = document.getElementById('full-demo-result');
+  if (!btn || !resultBox) return;
+  btn.disabled = true;
+  btn.textContent = '执行中...';
+  resultBox.innerHTML = '<div class="suggestion">正在创建临时群组、项目、分支、文件、Issue、Tag、MR，并会尝试清理...</div>';
+  fetchAPI('/api/live/full-demo', { method: 'POST' }).then(function(data) {
+    resultBox.innerHTML = renderFullDemoResult(data);
+  }).catch(function(e) {
+    if (e && (e.operations || e.cleanup)) {
+      resultBox.innerHTML = renderFullDemoResult(e);
+    } else {
+      resultBox.innerHTML = '<div class="error-box">' + escapeHtml(e.error || String(e)) +
+        (e.suggestion ? '<div class="suggestion">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+    }
+  }).finally(function() {
+    btn.disabled = false;
+    btn.textContent = '再次执行综合 CRUD 演示';
   });
 }
 

@@ -64,7 +64,11 @@ http://localhost:5173
 - **Application ID**：填到页面的 `Client ID`
 - **Secret**：填到页面的 `Client Secret`
 
-`code` 和 `access_token` 不需要手动复制。点击授权后，GitLab 会把 `code` 回调到 `http://localhost:5173/callback`，程序再用 `code + client_secret` 换 `access_token`。授权成功后页面会展示当前用户、全部项目、分支列表、仓库目录样例，并提供“星标项目 → 取消星标”和“创建临时分支 → 删除临时分支”的可回滚写操作演示。
+`code` 和 `access_token` 不需要手动复制。点击授权后，GitLab 会把 `code` 回调到 `http://localhost:5173/callback`，程序再用 `code + client_secret` 换 `access_token`。授权成功后页面会展示当前用户、全部项目、分支列表、仓库目录样例，并提供三类写操作演示：
+
+- “星标项目 → 取消星标”，验证 API 写权限。
+- “创建临时分支 → 删除临时分支”，验证仓库分支操作权限。
+- “综合 CRUD 演示”，创建临时群组、临时项目、临时分支、仓库文件、Issue、Issue 评论、Tag、Merge Request，然后关闭/删除临时资源并展示每一步结果。
 
 ## GitLab 在 OAuth2 中的角色
 
@@ -83,5 +87,6 @@ http://localhost:5173
 
 ## 更新记录
 
+- v1.2.0：Live 页面新增综合 CRUD 演示，覆盖临时群组/项目/分支/文件/Issue/Tag/MR，并展示清理结果。
 - v1.1.0：统一为 `start.bat` 一个启动入口，所有功能都在 Web 控制台里使用。
 - v1.0.0：首个版本。提供 OAuth2 概念讲解、流程模拟和真实 GitLab 授权演示。

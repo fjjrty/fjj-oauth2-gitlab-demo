@@ -96,12 +96,18 @@ def _get_api(path: str, access_token: str):
     return _request_api(path, access_token, "GET")
 
 
-def _request_api(path: str, access_token: str, method: str = "GET"):
-    """带 Bearer token 调 GitLab API，支持读请求和简单写请求。"""
+def _request_api(path: str, access_token: str, method: str = "GET", data=None):
+    """带 Bearer token 调 GitLab API，支持读请求和表单写请求。"""
     url = f"{config.BASE_URL}{path}"
-    data = b"" if method == "POST" else None
-    req = urllib.request.Request(url, data=data, method=method)
+    body = None
+    if data is not None:
+        body = urllib.parse.urlencode(data).encode("utf-8")
+    elif method == "POST":
+        body = b""
+    req = urllib.request.Request(url, data=body, method=method)
     req.add_header("Authorization", f"Bearer {access_token}")
+    if body is not None:
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
     with urllib.request.urlopen(req, timeout=30) as resp:
         body = resp.read().decode("utf-8")
         return json.loads(body) if body else {}
@@ -417,6 +423,169 @@ class LiveSession:
             "message": f"已完成：从 {ref} 创建临时分支 {branch_name} → 立即删除。这个操作证明 token 可以操作仓库分支，且没有留下临时分支。",
         }
 
+    def run_full_demo(self) -> dict:
+        """执行一组临时资源 CRUD 操作，覆盖常见 GitLab OAuth2 API 能力。"""
+        if not self._access_token:
+            return {"ok": False, "error": "尚未完成授权，无法执行综合演示"}
+
+        suffix = secrets.token_hex(4)
+        group_name = f"oauth2-demo-{suffix}"
+        project_name = f"oauth2-demo-project-{suffix}"
+        branch_name = f"oauth2-demo-branch-{suffix}"
+        tag_name = f"oauth2-demo-tag-{suffix}"
+        file_path = f"oauth2-demo-{suffix}.md"
+        encoded_file_path = urllib.parse.quote(file_path, safe="")
+        operations = []
+        cleanup = []
+        group = None
+        project = None
+        issue = None
+        default_branch = "main"
+
+        def ok(step: str, detail: str, payload=None):
+            operations.append({"step": step, "status": "ok", "detail": detail, "payload": payload or {}})
+
+        def fail(step: str, error: Exception):
+            detail = str(error)
+            if isinstance(error, urllib.error.HTTPError):
+                body = error.read().decode("utf-8", "ignore")[:300]
+                detail = f"HTTP {error.code} - {body}"
+            operations.append({"step": step, "status": "failed", "detail": detail})
+
+        def cleanup_ok(step: str, detail: str):
+            cleanup.append({"step": step, "status": "ok", "detail": detail})
+
+        def cleanup_fail(step: str, error: Exception):
+            detail = str(error)
+            if isinstance(error, urllib.error.HTTPError):
+                body = error.read().decode("utf-8", "ignore")[:300]
+                detail = f"HTTP {error.code} - {body}"
+            cleanup.append({"step": step, "status": "failed", "detail": detail})
+
+        try:
+            group = _request_api("/api/v4/groups", self._access_token, "POST", {
+                "name": group_name,
+                "path": group_name,
+                "visibility": "private",
+            })
+            ok("创建临时群组", group.get("full_path") or group_name, {"id": group.get("id")})
+
+            project = _request_api("/api/v4/projects", self._access_token, "POST", {
+                "name": project_name,
+                "path": project_name,
+                "namespace_id": group.get("id"),
+                "visibility": "private",
+                "initialize_with_readme": "true",
+            })
+            default_branch = project.get("default_branch") or "main"
+            ok("创建临时项目", project.get("path_with_namespace") or project_name, {"id": project.get("id")})
+
+            branch = _request_api(
+                f"/api/v4/projects/{project.get('id')}/repository/branches",
+                self._access_token,
+                "POST",
+                {"branch": branch_name, "ref": default_branch},
+            )
+            ok("创建临时分支", branch.get("name") or branch_name, {"ref": default_branch})
+
+            file_create = _request_api(
+                f"/api/v4/projects/{project.get('id')}/repository/files/{encoded_file_path}",
+                self._access_token,
+                "POST",
+                {
+                    "branch": branch_name,
+                    "content": "# OAuth2 demo\n\ncreated by GitLab OAuth2 access token\n",
+                    "commit_message": "oauth2 demo create temp file",
+                },
+            )
+            ok("创建仓库文件", file_path, {"file_path": file_create.get("file_path") or file_path})
+
+            _request_api(
+                f"/api/v4/projects/{project.get('id')}/repository/files/{encoded_file_path}",
+                self._access_token,
+                "PUT",
+                {
+                    "branch": branch_name,
+                    "content": "# OAuth2 demo\n\ncreated and updated by GitLab OAuth2 access token\n",
+                    "commit_message": "oauth2 demo update temp file",
+                },
+            )
+            ok("更新仓库文件", file_path)
+
+            issue = _request_api(f"/api/v4/projects/{project.get('id')}/issues", self._access_token, "POST", {
+                "title": f"OAuth2 demo issue {suffix}",
+                "description": "这个 Issue 由 OAuth2 access_token 通过 GitLab API 创建。",
+            })
+            ok("创建 Issue", f"#{issue.get('iid')} {issue.get('title')}", {"iid": issue.get("iid")})
+
+            note = _request_api(
+                f"/api/v4/projects/{project.get('id')}/issues/{issue.get('iid')}/notes",
+                self._access_token,
+                "POST",
+                {"body": "OAuth2 demo comment: token 可以写入 Issue 评论。"},
+            )
+            ok("添加 Issue 评论", note.get("body") or "已添加评论", {"id": note.get("id")})
+
+            _request_api(
+                f"/api/v4/projects/{project.get('id')}/issues/{issue.get('iid')}",
+                self._access_token,
+                "PUT",
+                {"state_event": "close"},
+            )
+            ok("关闭 Issue", f"#{issue.get('iid')} 已关闭")
+
+            tag = _request_api(f"/api/v4/projects/{project.get('id')}/repository/tags", self._access_token, "POST", {
+                "tag_name": tag_name,
+                "ref": branch_name,
+                "message": "OAuth2 demo temporary tag",
+            })
+            ok("创建 Tag", tag.get("name") or tag_name)
+
+            merge_request = _request_api(
+                f"/api/v4/projects/{project.get('id')}/merge_requests",
+                self._access_token,
+                "POST",
+                {
+                    "source_branch": branch_name,
+                    "target_branch": default_branch,
+                    "title": f"OAuth2 demo MR {suffix}",
+                    "remove_source_branch": "false",
+                },
+            )
+            ok("创建 Merge Request", f"!{merge_request.get('iid')} {merge_request.get('title')}", {"iid": merge_request.get("iid")})
+
+            _request_api(
+                f"/api/v4/projects/{project.get('id')}/merge_requests/{merge_request.get('iid')}",
+                self._access_token,
+                "PUT",
+                {"state_event": "close"},
+            )
+            ok("关闭 Merge Request", f"!{merge_request.get('iid')} 已关闭")
+        except Exception as e:
+            fail("综合演示中断", e)
+        finally:
+            if project and project.get("id"):
+                try:
+                    _request_api(f"/api/v4/projects/{project.get('id')}", self._access_token, "DELETE")
+                    cleanup_ok("删除临时项目", project.get("path_with_namespace") or str(project.get("id")))
+                except Exception as e:
+                    cleanup_fail("删除临时项目", e)
+            if group and group.get("id"):
+                try:
+                    _request_api(f"/api/v4/groups/{group.get('id')}", self._access_token, "DELETE")
+                    cleanup_ok("删除临时群组", group.get("full_path") or str(group.get("id")))
+                except Exception as e:
+                    cleanup_fail("删除临时群组", e)
+
+        failed = [item for item in operations + cleanup if item.get("status") == "failed"]
+        return {
+            "ok": not failed,
+            "operations": operations,
+            "cleanup": cleanup,
+            "summary": "综合演示已执行，临时资源清理已尝试完成。",
+            "suggestion": None if not failed else "若失败发生在创建群组/项目，多半是当前用户没有创建权限，或 OAuth scope 没有包含 api。",
+        }
+
     def get_result(self) -> dict:
         """返回当前状态数据。"""
         result = {"status": self.status}
@@ -430,6 +599,7 @@ class LiveSession:
             result["commits"] = self.commits[:5] if self.commits else []
             result["write_demo_available"] = bool(self.projects)
             result["branch_demo_available"] = bool(self.projects)
+            result["full_demo_available"] = True
         elif self.status == "error":
             result["error"] = self.error
             result["suggestion"] = self.suggestion

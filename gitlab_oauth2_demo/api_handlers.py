@@ -61,7 +61,7 @@ def _send_json(handler, data: dict, status: int = 200) -> None:
     handler.wfile.write(body)
 
 
-def _read_json_body(handler) -> dict | None:
+def _read_json_body(handler):
     """从 POST 请求中读取 JSON body，解析失败返回 None 并发送 400。"""
     content_length = int(handler.headers.get("Content-Length", 0))
     if content_length == 0:
@@ -220,6 +220,17 @@ def handle_live_branch_demo(handler) -> None:
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
+
+
+def handle_live_full_demo(handler) -> None:
+    """POST /api/live/full-demo — 执行临时群组/项目等综合 CRUD 演示。"""
+    global _live_session
+    if _live_session is None or _live_session.status != "success":
+        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
+        return
+
+    result = _live_session.run_full_demo()
+    _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
 def handle_callback(handler) -> None:
