@@ -72,6 +72,16 @@ http://localhost:5173
 - “创建临时分支 → 删除临时分支”，验证仓库分支操作权限。
 - “综合 CRUD 演示”，先创建临时群组、临时项目、临时分支、仓库文件、Issue、Issue 评论、Tag、Merge Request，并展示临时资源 ID；随后由你点击“立即删除临时资源”触发删除。
 
+## OAuth2 与「直接配 Token」的区别（Live 页面重点演示）
+
+很多人第一次看会觉得「OAuth2 不就是拿到一个 token 去调 API 吗，和我手动配一个 Personal Access Token 有啥区别？」。Live 页面在授权成功后专门用「令牌生命周期」面板 + 对比表把差异摆出来：
+
+- **令牌生命周期面板**：展示 `access_token`、`refresh_token`、`token_type`、`scope`、`expires_in`，以及一个实时的**过期倒计时**和**已静默刷新次数**——静态 PAT 根本没有这些概念。
+- **🔄 换新令牌**：用 `refresh_token` 在后台向 `/oauth/token`（`grant_type=refresh_token`）换一张新的 `access_token`。你会看到 token 变了，**但没有让你重新登录**——这就是 OAuth2 令牌能自动续期、静态 token 做不到的地方。
+- **🚫 撤销令牌**：调 `/oauth/revoke` 撤销当前令牌，程序随即用这张 token 再调一次 API，让你亲眼看到它返回 401/403 失效。静态 token 想止损只能去后台手动删。
+
+一句话记忆：**静态 Token 是「一次生成、长期不变、手动管理」；OAuth2 令牌是「授权下发、短时有效、可自动续期、可随时精确吊销，用户全程不接触令牌」。**
+
 ## GitLab 在 OAuth2 中的角色
 
 同一个 GitLab 同时扮演两个角色：
@@ -89,6 +99,7 @@ http://localhost:5173
 
 ## 更新记录
 
+- v1.3.0：Live 页面授权成功后新增「令牌生命周期」面板（access_token / refresh_token / scope / 有效期倒计时 / 静默刷新次数）与「直接配 Token vs OAuth2」对比表；新增“🔄 换新令牌”（refresh_token 后台续期）和“🚫 撤销令牌”（/oauth/revoke 后立即验证失效）两个按钮，直观呈现 OAuth2 与静态 token 的核心差异。
 - v1.2.1：新增页面右上角“停止服务”按钮，避免 Windows 下 Ctrl+C 不好终止的问题。
 - v1.2.0：Live 页面新增综合 CRUD 演示，覆盖临时群组/项目/分支/文件/Issue/Tag/MR；创建和删除拆成两个按钮，便于观察 OAuth2 写操作过程。
 - v1.1.0：统一为 `start.bat` 一个启动入口，所有功能都在 Web 控制台里使用。

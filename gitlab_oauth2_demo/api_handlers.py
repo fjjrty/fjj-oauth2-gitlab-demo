@@ -255,6 +255,28 @@ def handle_live_full_demo_cleanup(handler) -> None:
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
+def handle_live_refresh_token(handler) -> None:
+    """POST /api/live/refresh-token — 用 refresh_token 静默换新 access_token。"""
+    global _live_session
+    if _live_session is None or _live_session.status not in ("success", "revoked"):
+        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
+        return
+
+    result = _live_session.refresh_access_token()
+    _send_json(handler, result, 200 if result.get("ok") else 400)
+
+
+def handle_live_revoke_token(handler) -> None:
+    """POST /api/live/revoke-token — 撤销当前 access_token 并验证其失效。"""
+    global _live_session
+    if _live_session is None or _live_session.status not in ("success", "revoked"):
+        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
+        return
+
+    result = _live_session.revoke_access_token()
+    _send_json(handler, result, 200 if result.get("ok") else 400)
+
+
 def handle_callback(handler) -> None:
     """GET /callback — 处理 GitLab 授权回调。"""
     import urllib.parse

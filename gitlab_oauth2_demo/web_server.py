@@ -62,6 +62,10 @@ class WebHandler(http.server.BaseHTTPRequestHandler):
             api_handlers.handle_live_star_demo(self)
         elif path == "/api/live/branch-demo":
             api_handlers.handle_live_branch_demo(self)
+        elif path == "/api/live/refresh-token":
+            api_handlers.handle_live_refresh_token(self)
+        elif path == "/api/live/revoke-token":
+            api_handlers.handle_live_revoke_token(self)
         elif path == "/api/live/full-demo":
             api_handlers.handle_live_full_demo(self)
         elif path == "/api/live/full-demo-cleanup":

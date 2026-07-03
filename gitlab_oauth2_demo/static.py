@@ -169,6 +169,47 @@ body {
 .btn-secondary { background: #607d8b; color: #fff; }
 .btn-success { background: #4caf50; color: #fff; }
 .btn-warning { background: #ff9800; color: #fff; }
+.btn-danger { background: #e53935; color: #fff; }
+
+/* 令牌生命周期面板 */
+.token-panel {
+  background: #f3f8ff; border: 1px solid #cfe0f5; border-radius: 10px;
+  padding: 1.1rem 1.25rem; margin: 1rem 0;
+}
+.token-panel-title { margin-bottom: 0.75rem; font-size: 1rem; color: #1565c0; }
+.token-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.6rem; margin-bottom: 1rem;
+}
+.token-field {
+  background: #fff; border: 1px solid #e3eefb; border-radius: 8px;
+  padding: 0.55rem 0.75rem; display: flex; flex-direction: column; gap: 0.15rem;
+}
+.token-label { font-size: 0.75rem; color: #888; }
+.token-value { font-size: 0.9rem; color: #222; font-weight: 600; word-break: break-all; }
+.token-value.token-expired { color: #e53935; }
+.token-actions { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.5rem; }
+.token-revoked-tag {
+  color: #c62828; font-size: 0.85rem; font-weight: 600;
+  background: #ffebee; padding: 0.3rem 0.7rem; border-radius: 6px;
+}
+.token-hint {
+  font-size: 0.82rem; color: #5f4700; background: #fff8e1;
+  border: 1px solid #ffe0a3; border-radius: 8px; padding: 0.7rem 0.85rem; margin-top: 0.5rem;
+}
+
+/* 直接配 Token vs OAuth2 对比表 */
+.compare-wrap {
+  background: #fff; border: 1px solid #eee; border-radius: 10px;
+  padding: 1.1rem 1.25rem; margin: 1rem 0;
+}
+.compare-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.compare-table th, .compare-table td {
+  text-align: left; padding: 0.55rem 0.7rem; border-bottom: 1px solid #eee; vertical-align: top;
+}
+.compare-table th { background: #f5f5f5; font-weight: 600; }
+.compare-table td:nth-child(2) { color: #a1451f; }
+.compare-table td:nth-child(3) { color: #1b7a3d; }
 
 .step-card {
   background: #fff; border-radius: 8px; padding: 1.25rem;
@@ -619,6 +660,8 @@ function startPolling() {
 function renderLiveSuccess(data) {
   var html = '<div class=\"live-result\"><h3>✅ 授权成功</h3>' +
     '<p><strong>Access Token (脱敏):</strong> <code>' + escapeHtml(data.token_masked || '') + '</code></p>';
+  html += renderTokenLifecycle(data);
+  html += renderTokenVsOauthCompare();
   if (data.user) {
     html += '<h4 style=\"margin:1rem 0 0.5rem\">当前用户</h4>' +
       '<table><tr><th>ID</th><th>用户名</th><th>名称</th><th>邮箱</th></tr>' +
@@ -677,6 +720,7 @@ function renderLiveSuccess(data) {
   }
   html += '</div>';
   document.getElementById('live-result').innerHTML = html;
+  bindTokenLifecycleButtons();
   var starDemoBtn = document.getElementById('btn-star-demo');
   if (starDemoBtn) { starDemoBtn.onclick = runStarDemo; }
   var branchDemoBtn = document.getElementById('btn-branch-demo');
@@ -685,6 +729,129 @@ function renderLiveSuccess(data) {
   if (fullDemoBtn) { fullDemoBtn.onclick = runFullDemo; }
   var btn = document.getElementById('btn-authorize');
   if (btn) { btn.disabled = false; btn.textContent = '重新授权'; }
+  startTokenCountdown();
+}
+
+// --- 令牌生命周期面板：展示 OAuth2 令牌区别于静态 token 的关键特征 ---
+var tokenCountdownTimer = null;
+
+function renderTokenLifecycle(data) {
+  var html = '<div class=\"token-panel\">' +
+    '<h4 class=\"token-panel-title\">🔑 令牌生命周期（这是 OAuth2 和「直接配 Token」最大的不同）</h4>' +
+    '<div class=\"token-grid\">';
+  html += tokenField('access_token（脱敏）', data.token_masked || '—');
+  html += tokenField('refresh_token（脱敏）', data.refresh_token_masked || '（本次未返回）');
+  html += tokenField('token_type', data.token_type || '—');
+  html += tokenField('scope（授权范围）', data.scope || '—');
+  var expiresText = data.expires_in ? (data.expires_in + ' 秒') : '—';
+  html += tokenField('expires_in（有效期）', expiresText);
+  html += '<div class=\"token-field\"><span class=\"token-label\">距离过期</span>' +
+    '<span class=\"token-value\" id=\"token-countdown\" data-obtained=\"' + (data.obtained_at || '') +
+    '\" data-expires=\"' + (data.expires_in || '') + '\">计算中...</span></div>';
+  html += tokenField('已静默刷新次数', String(data.refresh_count || 0));
+  html += '</div>';
+
+  // 操作按钮：刷新 / 撤销
+  html += '<div class=\"token-actions\">';
+  if (data.can_refresh) {
+    html += '<button class=\"btn btn-primary\" id=\"btn-refresh-token\">🔄 用 refresh_token 换新令牌</button>';
+  }
+  if (data.can_revoke) {
+    html += '<button class=\"btn btn-danger\" id=\"btn-revoke-token\">🚫 撤销当前令牌</button>';
+  }
+  if (data.revoked) {
+    html += '<span class=\"token-revoked-tag\">当前令牌已被撤销</span>';
+  }
+  html += '</div>';
+  html += '<div id=\"token-op-result\"></div>';
+  html += '<p class=\"token-hint\">试试点「换新令牌」：你会看到 access_token 变了，但<strong>没有让你重新登录</strong>——' +
+    '这是 refresh_token 在后台悄悄续期。再点「撤销当前令牌」，程序会立刻用这张 token 调一次 API，让你看到它变成 401 失效。' +
+    '静态配置的 Token 这两件事都做不到。</p>';
+  html += '</div>';
+  return html;
+}
+
+function tokenField(label, value) {
+  return '<div class=\"token-field\"><span class=\"token-label\">' + escapeHtml(label) +
+    '</span><span class=\"token-value\">' + escapeHtml(value) + '</span></div>';
+}
+
+function renderTokenVsOauthCompare() {
+  return '<div class=\"compare-wrap\">' +
+    '<h4 class=\"token-panel-title\">🆚 直接配 Token vs OAuth2 授权</h4>' +
+    '<table class=\"compare-table\">' +
+    '<tr><th>对比项</th><th>直接配 Token（PAT）</th><th>OAuth2 授权码</th></tr>' +
+    '<tr><td>怎么拿到</td><td>去 GitLab 后台手动生成，复制粘贴</td><td>用户在 GitLab 点「同意授权」自动下发</td></tr>' +
+    '<tr><td>是否会过期</td><td>通常长期有效 / 手动设过期</td><td>短时效（如 2 小时），到点自动失效</td></tr>' +
+    '<tr><td>过期后怎么办</td><td>人工再去后台重新生成</td><td>后台用 refresh_token 自动续期，用户无感</td></tr>' +
+    '<tr><td>权限范围</td><td>创建时勾一次，较粗放</td><td>每次授权按 scope 精确控制</td></tr>' +
+    '<tr><td>能否随时撤销</td><td>只能去后台手动删</td><td>调 /oauth/revoke 即时精确吊销</td></tr>' +
+    '<tr><td>用户碰不碰到令牌</td><td>要亲手复制这串密钥</td><td>全程不接触，令牌只在后台流转</td></tr>' +
+    '</table></div>';
+}
+
+function startTokenCountdown() {
+  if (tokenCountdownTimer) { clearInterval(tokenCountdownTimer); tokenCountdownTimer = null; }
+  function tick() {
+    var el = document.getElementById('token-countdown');
+    if (!el) { if (tokenCountdownTimer) { clearInterval(tokenCountdownTimer); tokenCountdownTimer = null; } return; }
+    var obtained = parseFloat(el.dataset.obtained);
+    var expires = parseFloat(el.dataset.expires);
+    if (!obtained || !expires) { el.textContent = '—'; return; }
+    var left = Math.floor(obtained + expires - (Date.now() / 1000));
+    if (left <= 0) {
+      el.textContent = '已过期（可点「换新令牌」续期）';
+      el.classList.add('token-expired');
+    } else {
+      var m = Math.floor(left / 60), s = left % 60;
+      el.textContent = m + ' 分 ' + s + ' 秒后过期';
+      el.classList.remove('token-expired');
+    }
+  }
+  tick();
+  tokenCountdownTimer = setInterval(tick, 1000);
+}
+
+function bindTokenLifecycleButtons() {
+  var refreshBtn = document.getElementById('btn-refresh-token');
+  if (refreshBtn) { refreshBtn.onclick = runRefreshToken; }
+  var revokeBtn = document.getElementById('btn-revoke-token');
+  if (revokeBtn) { revokeBtn.onclick = runRevokeToken; }
+}
+
+function runRefreshToken() {
+  var btn = document.getElementById('btn-refresh-token');
+  var box = document.getElementById('token-op-result');
+  if (!btn || !box) return;
+  btn.disabled = true; btn.textContent = '刷新中...';
+  fetchAPI('/api/live/refresh-token', { method: 'POST' }).then(function(data) {
+    box.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '刷新完成') + '</div>';
+    // 刷新后重新拉取最新结果，更新面板里的 token 和倒计时
+    fetchAPI('/api/live/result').then(function(r) {
+      if (r.status === 'success') { renderLiveSuccess(r); }
+    });
+  }).catch(function(e) {
+    box.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+    btn.disabled = false; btn.textContent = '🔄 用 refresh_token 换新令牌';
+  });
+}
+
+function runRevokeToken() {
+  var btn = document.getElementById('btn-revoke-token');
+  var box = document.getElementById('token-op-result');
+  if (!btn || !box) return;
+  btn.disabled = true; btn.textContent = '撤销中...';
+  fetchAPI('/api/live/revoke-token', { method: 'POST' }).then(function(data) {
+    box.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '撤销完成') + '</div>';
+    fetchAPI('/api/live/result').then(function(r) {
+      if (r.status === 'success') { renderLiveSuccess(r); }
+    });
+  }).catch(function(e) {
+    box.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+    btn.disabled = false; btn.textContent = '🚫 撤销当前令牌';
+  });
 }
 
 function runStarDemo() {

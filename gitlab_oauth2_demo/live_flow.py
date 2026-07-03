@@ -76,6 +76,15 @@ def _wait_for_callback(host: str, port: int) -> dict:
     return dict(_callback_result)
 
 
+def _mask_token(token: str) -> str:
+    """统一的 token 脱敏展示。"""
+    if not token:
+        return None
+    if len(token) > 6:
+        return token[:3] + "****" + token[-2:]
+    return "****"
+
+
 def _post_token(code: str) -> dict:
     """第 4 步：向真实 GitLab /oauth/token 换取 access_token。"""
     url = f"{config.BASE_URL}/oauth/token"
@@ -265,6 +274,15 @@ class LiveSession:
         self.full_demo_resources = None
         self._access_token = None
         self._used_authorization_code = None
+        # ---- 令牌生命周期相关（用来展示 OAuth2 与静态 token 的核心区别）----
+        self._refresh_token = None       # 用来在不打扰用户的情况下换新 token
+        self.refresh_token_masked = None
+        self.token_type = None
+        self.scope = None
+        self.expires_in = None           # token 有效期（秒），静态 PAT 没有这个概念
+        self.obtained_at = None          # 本次拿到 token 的时间戳
+        self.refresh_count = 0           # 静默刷新了几次，体现“自动续期”
+        self.revoked = False             # 是否已撤销，体现“可随时吊销”
 
     def get_authorize_url(self) -> str:
         """拼接 GitLab OAuth2 授权 URL。"""
@@ -319,11 +337,16 @@ class LiveSession:
 
         self._access_token = access_token
         self._used_authorization_code = code
+        self.revoked = False
         # 脱敏 token
-        if len(access_token) > 6:
-            self.token_masked = access_token[:3] + "****" + access_token[-2:]
-        else:
-            self.token_masked = "****"
+        self.token_masked = _mask_token(access_token)
+        # 记录令牌生命周期信息：这些正是 OAuth2 令牌区别于静态 PAT 的地方。
+        self._refresh_token = token_resp.get("refresh_token")
+        self.refresh_token_masked = _mask_token(self._refresh_token)
+        self.token_type = token_resp.get("token_type")
+        self.scope = token_resp.get("scope") or config.SCOPE
+        self.expires_in = token_resp.get("expires_in")
+        self.obtained_at = time.time()
 
         # 多做几个 API 调用，展示同一个 token 能访问不同资源。
         try:
@@ -360,6 +383,136 @@ class LiveSession:
 
         self.status = "success"
         return self.get_result()
+
+    def refresh_access_token(self) -> dict:
+        """用 refresh_token 在后台换一张新的 access_token（不打扰用户重新登录）。
+
+        这是 OAuth2 相对「静态 token / PAT」最直观的差异之一：
+        令牌会过期，但客户端能凭 refresh_token 悄悄续期，用户全程无感。
+        """
+        if self.revoked:
+            return {"ok": False, "error": "令牌已被撤销，无法刷新。请重新发起授权。"}
+        if not self._refresh_token:
+            return {
+                "ok": False,
+                "error": "本次授权没有返回 refresh_token，无法刷新。",
+                "suggestion": "请确认 GitLab OAuth 应用勾选的 scope 允许刷新（通常授权码模式会返回 refresh_token）。",
+            }
+
+        old_masked = self.token_masked
+        url = f"{config.BASE_URL}/oauth/token"
+        data = urllib.parse.urlencode({
+            "client_id": config.CLIENT_ID,
+            "client_secret": config.CLIENT_SECRET,
+            "refresh_token": self._refresh_token,
+            "grant_type": "refresh_token",
+            "redirect_uri": config.REDIRECT_URI,
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=data, method="POST")
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                token_resp = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "ignore")[:200]
+            return {
+                "ok": False,
+                "error": f"刷新失败：HTTP {e.code} - {body}",
+                "suggestion": "refresh_token 可能已过期或被吊销，请重新发起授权。",
+            }
+        except Exception as e:
+            return {"ok": False, "error": f"刷新出错：{e}"}
+
+        new_token = token_resp.get("access_token")
+        if not new_token:
+            return {"ok": False, "error": f"刷新响应中没有 access_token：{token_resp}"}
+
+        # 用新令牌替换旧令牌；GitLab 通常会同时轮换 refresh_token。
+        self._access_token = new_token
+        self.token_masked = _mask_token(new_token)
+        if token_resp.get("refresh_token"):
+            self._refresh_token = token_resp.get("refresh_token")
+            self.refresh_token_masked = _mask_token(self._refresh_token)
+        self.token_type = token_resp.get("token_type") or self.token_type
+        self.scope = token_resp.get("scope") or self.scope
+        self.expires_in = token_resp.get("expires_in") or self.expires_in
+        self.obtained_at = time.time()
+        self.refresh_count += 1
+
+        return {
+            "ok": True,
+            "old_token_masked": old_masked,
+            "new_token_masked": self.token_masked,
+            "refresh_token_masked": self.refresh_token_masked,
+            "expires_in": self.expires_in,
+            "refresh_count": self.refresh_count,
+            "message": (
+                f"已用 refresh_token 换到一张新的 access_token（{old_masked} → {self.token_masked}），"
+                "全程没有让用户重新登录。这正是 OAuth2 令牌能自动续期、而静态 token 做不到的地方。"
+            ),
+        }
+
+    def revoke_access_token(self) -> dict:
+        """调 /oauth/revoke 撤销当前 access_token，并立刻验证它已失效。
+
+        体现 OAuth2 令牌「可随时精确吊销」的特性：一旦撤销，
+        同一个 token 再去调 API 就会被资源服务器拒绝（401）。
+        """
+        if self.revoked:
+            return {"ok": False, "error": "令牌已经撤销过了。"}
+        if not self._access_token:
+            return {"ok": False, "error": "尚未完成授权，没有可撤销的令牌。"}
+
+        revoked_masked = self.token_masked
+        url = f"{config.BASE_URL}/oauth/revoke"
+        data = urllib.parse.urlencode({
+            "client_id": config.CLIENT_ID,
+            "client_secret": config.CLIENT_SECRET,
+            "token": self._access_token,
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=data, method="POST")
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                resp.read()
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "ignore")[:200]
+            return {
+                "ok": False,
+                "error": f"撤销失败：HTTP {e.code} - {body}",
+                "suggestion": "请确认 GitLab 版本支持 /oauth/revoke，且 client_id/secret 正确。",
+            }
+        except Exception as e:
+            return {"ok": False, "error": f"撤销出错：{e}"}
+
+        # 立刻用被撤销的 token 再调一次 API，验证它确实失效了。
+        verify_status = None
+        verify_detail = ""
+        try:
+            _get_api("/api/v4/user", self._access_token)
+            verify_detail = "⚠️ 意外：撤销后调用仍然成功（部分 GitLab 版本 token 失效有短暂延迟，可稍后再试）。"
+        except urllib.error.HTTPError as e:
+            verify_status = e.code
+            if e.code in (401, 403):
+                verify_detail = f"✅ 已验证：撤销后用同一个 token 调 /api/v4/user 返回 HTTP {e.code}，令牌确实失效了。"
+            else:
+                verify_detail = f"撤销后调用返回 HTTP {e.code}。"
+        except Exception as e:
+            verify_detail = f"撤销后验证调用出错：{e}"
+
+        # 只标记 revoked，不改 status：保持 status=success 让结果面板仍可渲染，
+        # 由 revoked/can_revoke/can_refresh 等字段驱动界面进入“已撤销”状态。
+        self.revoked = True
+
+        return {
+            "ok": True,
+            "revoked_token_masked": revoked_masked,
+            "verify_status": verify_status,
+            "message": (
+                f"已撤销 access_token（{revoked_masked}）。{verify_detail} "
+                "静态 token 想止损只能去后台手动删，而 OAuth2 令牌可由客户端或用户随时精确吊销。"
+            ),
+        }
 
     def run_star_demo(self, project_id=None) -> dict:
         """执行一次可回滚写操作：星标项目后立即取消星标。"""
@@ -696,6 +849,16 @@ class LiveSession:
         result = {"status": self.status}
         if self.status == "success":
             result["token_masked"] = self.token_masked
+            # 令牌生命周期信息：这些字段是 OAuth2 令牌独有、静态 PAT 没有的。
+            result["refresh_token_masked"] = self.refresh_token_masked
+            result["token_type"] = self.token_type
+            result["scope"] = self.scope
+            result["expires_in"] = self.expires_in
+            result["obtained_at"] = self.obtained_at
+            result["refresh_count"] = self.refresh_count
+            result["can_refresh"] = bool(self._refresh_token) and not self.revoked
+            result["can_revoke"] = bool(self._access_token) and not self.revoked
+            result["revoked"] = self.revoked
             result["user"] = self.user
             result["project_count"] = len(self.projects) if self.projects else 0
             result["projects"] = self.projects if self.projects else []
