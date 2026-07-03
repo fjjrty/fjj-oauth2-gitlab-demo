@@ -56,7 +56,7 @@ http://localhost:5173
 
 - **Name / 名称**：例如 `OAuth2 Demo`
 - **Redirect URI / 重定向 URI**：`http://localhost:5173/callback`
-- **Scopes / 范围**：勾选 `read_api`；需要读仓库文件时再加 `read_repository`
+- **Scopes / 范围**：勾选 `api`、`read_user`、`read_repository`
 - **Confidential / 机密**：勾选
 
 保存后 GitLab 会给出：
@@ -64,7 +64,7 @@ http://localhost:5173
 - **Application ID**：填到页面的 `Client ID`
 - **Secret**：填到页面的 `Client Secret`
 
-`code` 和 `access_token` 不需要手动复制。点击授权后，GitLab 会把 `code` 回调到 `http://localhost:5173/callback`，程序再用 `code + client_secret` 换 `access_token`。
+`code` 和 `access_token` 不需要手动复制。点击授权后，GitLab 会把 `code` 回调到 `http://localhost:5173/callback`，程序再用 `code + client_secret` 换 `access_token`。授权成功后页面会展示当前用户、全部项目、仓库目录样例，并提供一次“星标项目 → 取消星标”的可回滚写操作演示。
 
 ## GitLab 在 OAuth2 中的角色
 

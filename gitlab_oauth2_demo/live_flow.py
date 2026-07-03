@@ -93,11 +93,18 @@ def _post_token(code: str) -> dict:
 
 def _get_api(path: str, access_token: str):
     """带 Bearer token 调 GitLab API，返回解析后的 JSON。"""
+    return _request_api(path, access_token, "GET")
+
+
+def _request_api(path: str, access_token: str, method: str = "GET"):
+    """带 Bearer token 调 GitLab API，支持读请求和简单写请求。"""
     url = f"{config.BASE_URL}{path}"
-    req = urllib.request.Request(url, method="GET")
+    data = b"" if method == "POST" else None
+    req = urllib.request.Request(url, data=data, method=method)
     req.add_header("Authorization", f"Bearer {access_token}")
     with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        body = resp.read().decode("utf-8")
+        return json.loads(body) if body else {}
 
 
 def _get_api_all_pages(path: str, access_token: str) -> list:
@@ -243,7 +250,9 @@ class LiveSession:
         self.error = None
         self.suggestion = None
         self.token_masked = None
+        self.user = None
         self.projects = []
+        self.repository_tree = []
         self.commits = []
         self._access_token = None
 
@@ -296,35 +305,82 @@ class LiveSession:
         else:
             self.token_masked = "****"
 
-        # 调 API 取项目
+        # 多做几个 API 调用，展示同一个 token 能访问不同资源。
+        try:
+            self.user = _get_api("/api/v4/user", access_token)
+        except Exception:
+            self.user = None
+
         try:
             self.projects = _get_api_all_pages("/api/v4/projects?membership=true", access_token)
         except Exception as e:
             self.status = "error"
             self.error = f"获取项目列表失败：{e}"
-            self.suggestion = "token 有效但 API 调用失败，请检查 scope 是否包含 read_api"
+            self.suggestion = "token 有效但 API 调用失败，请检查 scope 是否包含 api 或 read_api"
             return self.get_result()
 
-        # 取第一个项目的 commit
+        # 取第一个项目的仓库目录和 commit，权限不足时不影响整体成功。
         if self.projects:
             pid = self.projects[0].get("id")
+            try:
+                self.repository_tree = _get_api(
+                    f"/api/v4/projects/{pid}/repository/tree?per_page=8", access_token)
+            except Exception:
+                self.repository_tree = []
             try:
                 self.commits = _get_api(
                     f"/api/v4/projects/{pid}/repository/commits?per_page=5", access_token)
             except Exception:
-                self.commits = []  # commit 获取失败不影响整体成功
+                self.commits = []
 
         self.status = "success"
         return self.get_result()
+
+    def run_star_demo(self, project_id=None) -> dict:
+        """执行一次可回滚写操作：星标项目后立即取消星标。"""
+        if not self._access_token:
+            return {"ok": False, "error": "尚未完成授权，无法执行写操作"}
+        if not self.projects:
+            return {"ok": False, "error": "没有可操作的项目"}
+
+        pid = project_id or self.projects[0].get("id")
+        project_name = ""
+        for project in self.projects:
+            if str(project.get("id")) == str(pid):
+                project_name = project.get("path_with_namespace") or project.get("name") or ""
+                break
+
+        try:
+            _request_api(f"/api/v4/projects/{pid}/star", self._access_token, "POST")
+            _request_api(f"/api/v4/projects/{pid}/unstar", self._access_token, "DELETE")
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "ignore")[:200]
+            return {
+                "ok": False,
+                "error": f"写操作失败：HTTP {e.code} - {body}",
+                "suggestion": "请确认 GitLab OAuth 应用和本次授权 scope 包含 api。",
+            }
+        except Exception as e:
+            return {"ok": False, "error": f"写操作失败：{e}"}
+
+        return {
+            "ok": True,
+            "project_id": pid,
+            "project_name": project_name,
+            "message": "已完成：星标项目 → 立即取消星标。这个操作证明 token 具备写 API 的能力，且没有留下星标状态。",
+        }
 
     def get_result(self) -> dict:
         """返回当前状态数据。"""
         result = {"status": self.status}
         if self.status == "success":
             result["token_masked"] = self.token_masked
+            result["user"] = self.user
             result["project_count"] = len(self.projects) if self.projects else 0
             result["projects"] = self.projects if self.projects else []
+            result["repository_tree"] = self.repository_tree[:8] if self.repository_tree else []
             result["commits"] = self.commits[:5] if self.commits else []
+            result["write_demo_available"] = bool(self.projects)
         elif self.status == "error":
             result["error"] = self.error
             result["suggestion"] = self.suggestion

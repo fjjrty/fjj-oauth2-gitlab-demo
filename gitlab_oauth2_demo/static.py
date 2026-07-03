@@ -509,7 +509,8 @@ function renderLiveForm(statusData) {
         '<input id=\"f-redirect\" type=\"url\" value=\"' +
         escapeHtml(statusData.redirect_uri || 'http://localhost:5173/callback') + '\"></div>' +
       '<div class=\"form-group\"><label>Scope</label>' +
-        '<input id=\"f-scope\" type=\"text\" value=\"read_api\"></div>' +
+        '<input id=\"f-scope\" type=\"text\" value=\"api read_user read_repository\">' +
+        '<small>需要在 GitLab OAuth 应用里勾选 api、read_user、read_repository</small></div>' +
       '<button class=\"btn btn-primary\" id=\"btn-save-config\">保存配置并继续</button>' +
     '</div>';
 
@@ -593,12 +594,27 @@ function startPolling() {
 function renderLiveSuccess(data) {
   var html = '<div class=\"live-result\"><h3>✅ 授权成功</h3>' +
     '<p><strong>Access Token (脱敏):</strong> <code>' + escapeHtml(data.token_masked || '') + '</code></p>';
+  if (data.user) {
+    html += '<h4 style=\"margin:1rem 0 0.5rem\">当前用户</h4>' +
+      '<table><tr><th>ID</th><th>用户名</th><th>名称</th><th>邮箱</th></tr>' +
+      '<tr><td>' + escapeHtml(data.user.id || '') + '</td><td>' + escapeHtml(data.user.username || '') +
+      '</td><td>' + escapeHtml(data.user.name || '') + '</td><td>' +
+      escapeHtml(data.user.email || data.user.public_email || '') + '</td></tr></table>';
+  }
   if (data.projects && data.projects.length) {
     var projectCount = data.project_count || data.projects.length;
     html += '<h4 style=\"margin:1rem 0 0.5rem\">全部项目（' + projectCount + '）</h4>' +
       '<table><tr><th>ID</th><th>项目路径</th></tr>';
     data.projects.forEach(function(p) {
       html += '<tr><td>' + p.id + '</td><td>' + escapeHtml(p.path_with_namespace || p.name) + '</td></tr>';
+    });
+    html += '</table>';
+  }
+  if (data.repository_tree && data.repository_tree.length) {
+    html += '<h4 style=\"margin:1rem 0 0.5rem\">仓库目录样例</h4>' +
+      '<table><tr><th>类型</th><th>路径</th></tr>';
+    data.repository_tree.forEach(function(item) {
+      html += '<tr><td>' + escapeHtml(item.type || '') + '</td><td>' + escapeHtml(item.path || item.name || '') + '</td></tr>';
     });
     html += '</table>';
   }
@@ -610,10 +626,38 @@ function renderLiveSuccess(data) {
     });
     html += '</table>';
   }
+  if (data.write_demo_available && data.projects && data.projects.length) {
+    html += '<div style=\"margin-top:1rem\">' +
+      '<button class=\"btn btn-warning\" id=\"btn-star-demo\" data-project-id=\"' + data.projects[0].id + '\">执行写操作演示</button>' +
+      '<div id=\"write-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
+  }
   html += '</div>';
   document.getElementById('live-result').innerHTML = html;
+  var starDemoBtn = document.getElementById('btn-star-demo');
+  if (starDemoBtn) { starDemoBtn.onclick = runStarDemo; }
   var btn = document.getElementById('btn-authorize');
   if (btn) { btn.disabled = false; btn.textContent = '重新授权'; }
+}
+
+function runStarDemo() {
+  var btn = document.getElementById('btn-star-demo');
+  var resultBox = document.getElementById('write-demo-result');
+  if (!btn || !resultBox) return;
+  btn.disabled = true;
+  btn.textContent = '执行中...';
+  fetchAPI('/api/live/star-demo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project_id: btn.dataset.projectId })
+  }).then(function(data) {
+    resultBox.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '写操作演示完成') + '</div>';
+  }).catch(function(e) {
+    resultBox.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+  }).finally(function() {
+    btn.disabled = false;
+    btn.textContent = '再次执行写操作演示';
+  });
 }
 
 // --- 工具函数 ---

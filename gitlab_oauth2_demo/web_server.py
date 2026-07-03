@@ -51,6 +51,8 @@ class WebHandler(http.server.BaseHTTPRequestHandler):
             api_handlers.handle_live_config(self)
         elif path == "/api/live/authorize":
             api_handlers.handle_live_authorize(self)
+        elif path == "/api/live/star-demo":
+            api_handlers.handle_live_star_demo(self)
         else:
             self._send_404()
 
