@@ -1,21 +1,13 @@
 """
-__main__.py —— 命令行入口
+__main__.py —— Web 控制台入口
 
-用法：
-    python -m gitlab_oauth2_demo                 # 启动 Web 控制台（默认端口 5173）
-    python -m gitlab_oauth2_demo --port 8080     # 指定端口启动 Web 控制台
+统一启动方式：运行仓库根目录的 start.bat。
 
-    # CLI 模式（保持向后兼容）：
-    python -m gitlab_oauth2_demo learn           # 纯讲解 OAuth2 概念（离线）
-    python -m gitlab_oauth2_demo simulate        # 本机模拟整个授权码流程（离线、无需凭证）
-    python -m gitlab_oauth2_demo live            # 对接真实 GitLab 跑一遍（需先配好凭证）
+内部仍支持：
+    python -m gitlab_oauth2_demo             # 启动 Web 控制台（默认端口 5173）
+    python -m gitlab_oauth2_demo --port 8080 # 指定端口启动 Web 控制台
 
-可选参数：
-    --port PORT    指定 Web 控制台监听端口（默认 5173）
-    --no-pause     simulate 模式下一口气跑完（不等回车）
-
-推荐使用方式：直接运行 `python -m gitlab_oauth2_demo` 打开 Web 控制台，
-在浏览器中切换 learn / simulate / live 三种模式。
+学习、模拟、真实授权都在 Web 控制台页面里完成，不再通过命令行模式切换。
 """
 
 import sys
@@ -34,54 +26,45 @@ def _parse_port(argv: list) -> int:
             try:
                 port = int(argv[i + 1])
             except ValueError:
-                print(f"❌ 无效的端口号：{argv[i + 1]}")
+                print(f"无效的端口号：{argv[i + 1]}")
                 sys.exit(1)
             break
-        elif argv[i].startswith("--port="):
+        if argv[i].startswith("--port="):
             try:
                 port = int(argv[i].split("=", 1)[1])
             except ValueError:
-                print(f"❌ 无效的端口号：{argv[i]}")
+                print(f"无效的端口号：{argv[i]}")
                 sys.exit(1)
             break
         i += 1
     return port
 
 
+def _has_only_port_args(argv: list) -> bool:
+    """只允许内部端口参数，避免重新暴露命令行模式。"""
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--port" and i + 1 < len(argv):
+            i += 2
+            continue
+        if arg.startswith("--port="):
+            i += 1
+            continue
+        return False
+    return True
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
 
-    # 帮助
     if argv and argv[0] in ("-h", "--help", "help"):
         _print_help()
         return 0
 
-    # CLI 子命令模式（向后兼容）
-    if argv and argv[0] in ("learn", "simulate", "live"):
-        mode = argv[0]
-        rest = argv[1:]
-
-        if mode == "learn":
-            from . import concepts
-            concepts.run()
-            return 0
-
-        if mode == "simulate":
-            from . import mock_flow
-            interactive = "--no-pause" not in rest
-            mock_flow.run(interactive=interactive)
-            return 0
-
-        if mode == "live":
-            from . import live_flow
-            live_flow.run()
-            return 0
-
-    # 默认行为：启动 Web 控制台
-    # 检查是否有未知的子命令（第一个参数不是 --port 且不以 - 开头）
-    if argv and not argv[0].startswith("-") and argv[0] not in ("learn", "simulate", "live"):
-        print(f"未知模式：{argv[0]!r}\n")
-        _print_help()
+    if not _has_only_port_args(argv):
+        print("现在统一通过 Web 控制台使用，不再支持命令行模式参数。")
+        print("请直接运行 start.bat。")
         return 2
 
     port = _parse_port(argv)

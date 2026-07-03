@@ -24,6 +24,12 @@ _cleanup_started = False
 _live_session = None  # 当前 LiveSession 实例（同一时刻只支持一个授权流程）
 
 
+def _current_redirect_uri(handler) -> str:
+    """从当前 Web 控制台请求推断 OAuth 回调地址。"""
+    host_header = handler.headers.get("Host", "localhost:5173")
+    return f"http://{host_header}/callback"
+
+
 def _start_cleanup_timer():
     """启动定时清理线程，每 60 秒清理过期会话（5 分钟无操作）。"""
     global _cleanup_started
@@ -128,11 +134,13 @@ def handle_simulate_all(handler) -> None:
 def handle_live_status(handler) -> None:
     """GET /api/live/status — 返回凭证配置状态。"""
     from . import config
+    current_redirect = _current_redirect_uri(handler)
+    config.REDIRECT_URI = current_redirect
     _send_json(handler, {
         "configured": config.is_configured(),
         "config_summary": config.get_summary() if config.is_configured() else "",
         "base_url": config.BASE_URL,
-        "redirect_uri": config.REDIRECT_URI,
+        "redirect_uri": current_redirect,
     })
 
 
@@ -161,11 +169,8 @@ def handle_live_authorize(handler) -> None:
         _send_json(handler, {"error": "凭证未配置", "suggestion": "请先在 Live 页面填写凭证配置"}, 400)
         return
 
-    # 更新 redirect_uri 以使用当前服务器端口的 /callback
-    # 从请求 Host 推断当前服务地址
-    host_header = handler.headers.get("Host", "localhost:5173")
-    current_redirect = f"http://{host_header}/callback"
-    config.REDIRECT_URI = current_redirect
+    # 更新 redirect_uri 以使用当前 Web 控制台端口的 /callback。
+    config.REDIRECT_URI = _current_redirect_uri(handler)
 
     session = LiveSession()
     # 存储 live session（全局唯一，同一时刻只支持一个授权流程）
