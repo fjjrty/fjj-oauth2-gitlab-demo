@@ -233,6 +233,17 @@ def handle_live_full_demo(handler) -> None:
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
+def handle_live_full_demo_cleanup(handler) -> None:
+    """POST /api/live/full-demo-cleanup — 删除综合演示创建的临时资源。"""
+    global _live_session
+    if _live_session is None or _live_session.status != "success":
+        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
+        return
+
+    result = _live_session.delete_full_demo_resources()
+    _send_json(handler, result, 200 if result.get("ok") else 400)
+
+
 def handle_callback(handler) -> None:
     """GET /callback — 处理 GitLab 授权回调。"""
     import urllib.parse

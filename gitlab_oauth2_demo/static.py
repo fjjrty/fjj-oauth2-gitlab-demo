@@ -647,7 +647,7 @@ function renderLiveSuccess(data) {
   }
   if (data.full_demo_available) {
     html += '<div style=\"margin-top:0.75rem\">' +
-      '<button class=\"btn btn-warning\" id=\"btn-full-demo\">执行综合 CRUD 演示</button>' +
+      '<button class=\"btn btn-warning\" id=\"btn-full-demo\">创建临时资源</button>' +
       '<div id=\"full-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
   }
   html += '</div>';
@@ -719,14 +719,39 @@ function renderOperationTable(title, items) {
   return html;
 }
 
+function renderResourceSummary(resources) {
+  if (!resources || (!resources.group && !resources.project)) return '';
+  var html = '<h4 style="margin:1rem 0 0.5rem">当前临时资源</h4>';
+  html += '<table><tr><th>类型</th><th>ID</th><th>名称</th></tr>';
+  if (resources.group) {
+    html += '<tr><td>群组</td><td>' + escapeHtml(resources.group.id || '') + '</td><td>' +
+      escapeHtml(resources.group.name || '') + '</td></tr>';
+  }
+  if (resources.project) {
+    html += '<tr><td>项目</td><td>' + escapeHtml(resources.project.id || '') + '</td><td>' +
+      escapeHtml(resources.project.name || '') + '</td></tr>';
+  }
+  html += '</table>';
+  return html;
+}
+
 function renderFullDemoResult(data) {
   var html = '<div class="sim-summary">' + escapeHtml(data.summary || '综合演示已执行') + '</div>';
-  html += renderOperationTable('操作步骤', data.operations || []);
-  html += renderOperationTable('清理步骤', data.cleanup || []);
+  html += renderOperationTable('创建步骤', data.operations || []);
+  html += renderOperationTable('删除步骤', data.cleanup || []);
+  html += renderResourceSummary(data.resources || {});
+  if (data.cleanup_available) {
+    html += '<div style="margin-top:0.75rem"><button class="btn btn-warning" id="btn-full-demo-cleanup">立即删除临时资源</button></div>';
+  }
   if (data.suggestion) {
     html += '<div class="suggestion">' + escapeHtml(data.suggestion) + '</div>';
   }
   return html;
+}
+
+function bindFullDemoCleanup() {
+  var cleanupBtn = document.getElementById('btn-full-demo-cleanup');
+  if (cleanupBtn) { cleanupBtn.onclick = runFullDemoCleanup; }
 }
 
 function runFullDemo() {
@@ -735,19 +760,41 @@ function runFullDemo() {
   if (!btn || !resultBox) return;
   btn.disabled = true;
   btn.textContent = '执行中...';
-  resultBox.innerHTML = '<div class="suggestion">正在创建临时群组、项目、分支、文件、Issue、Tag、MR，并会尝试清理...</div>';
+  resultBox.innerHTML = '<div class="suggestion">正在创建临时群组、项目、分支、文件、Issue、Tag、MR，创建后由你手动点击删除...</div>';
   fetchAPI('/api/live/full-demo', { method: 'POST' }).then(function(data) {
     resultBox.innerHTML = renderFullDemoResult(data);
+    bindFullDemoCleanup();
   }).catch(function(e) {
     if (e && (e.operations || e.cleanup)) {
       resultBox.innerHTML = renderFullDemoResult(e);
+      bindFullDemoCleanup();
     } else {
       resultBox.innerHTML = '<div class="error-box">' + escapeHtml(e.error || String(e)) +
         (e.suggestion ? '<div class="suggestion">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
     }
   }).finally(function() {
     btn.disabled = false;
-    btn.textContent = '再次执行综合 CRUD 演示';
+    btn.textContent = '创建临时资源';
+  });
+}
+
+function runFullDemoCleanup() {
+  var btn = document.getElementById('btn-full-demo-cleanup');
+  var resultBox = document.getElementById('full-demo-result');
+  if (!btn || !resultBox) return;
+  btn.disabled = true;
+  btn.textContent = '删除中...';
+  fetchAPI('/api/live/full-demo-cleanup', { method: 'POST' }).then(function(data) {
+    resultBox.innerHTML = renderFullDemoResult(data);
+    bindFullDemoCleanup();
+  }).catch(function(e) {
+    if (e && (e.operations || e.cleanup)) {
+      resultBox.innerHTML = renderFullDemoResult(e);
+      bindFullDemoCleanup();
+    } else {
+      resultBox.innerHTML = '<div class="error-box">' + escapeHtml(e.error || String(e)) +
+        (e.suggestion ? '<div class="suggestion">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+    }
   });
 }
 

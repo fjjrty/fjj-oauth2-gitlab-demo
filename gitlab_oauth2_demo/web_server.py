@@ -57,6 +57,8 @@ class WebHandler(http.server.BaseHTTPRequestHandler):
             api_handlers.handle_live_branch_demo(self)
         elif path == "/api/live/full-demo":
             api_handlers.handle_live_full_demo(self)
+        elif path == "/api/live/full-demo-cleanup":
+            api_handlers.handle_live_full_demo_cleanup(self)
         else:
             self._send_404()
 

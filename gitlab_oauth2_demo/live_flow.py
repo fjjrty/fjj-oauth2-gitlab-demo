@@ -261,6 +261,7 @@ class LiveSession:
         self.repository_tree = []
         self.branches = []
         self.commits = []
+        self.full_demo_resources = None
         self._access_token = None
 
     def get_authorize_url(self) -> str:
@@ -424,9 +425,19 @@ class LiveSession:
         }
 
     def run_full_demo(self) -> dict:
-        """执行一组临时资源 CRUD 操作，覆盖常见 GitLab OAuth2 API 能力。"""
+        """创建一组临时资源，保留到用户点击删除按钮再清理。"""
         if not self._access_token:
             return {"ok": False, "error": "尚未完成授权，无法执行综合演示"}
+        if self.full_demo_resources:
+            return {
+                "ok": False,
+                "operations": [],
+                "cleanup": [],
+                "cleanup_available": True,
+                "resources": self.full_demo_resources,
+                "summary": "上一组临时资源还没有删除，请先点击“立即删除临时资源”。",
+                "suggestion": "为了让你明确参与创建和删除流程，每次只保留一组待删除的临时资源。",
+            }
 
         suffix = secrets.token_hex(4)
         group_name = f"oauth2-demo-{suffix}"
@@ -436,31 +447,23 @@ class LiveSession:
         file_path = f"oauth2-demo-{suffix}.md"
         encoded_file_path = urllib.parse.quote(file_path, safe="")
         operations = []
-        cleanup = []
+        resources = {"group": None, "project": None}
         group = None
         project = None
         issue = None
         default_branch = "main"
 
+        def describe_error(error: Exception) -> str:
+            if isinstance(error, urllib.error.HTTPError):
+                body = error.read().decode("utf-8", "ignore")[:300]
+                return f"HTTP {error.code} - {body}"
+            return str(error)
+
         def ok(step: str, detail: str, payload=None):
             operations.append({"step": step, "status": "ok", "detail": detail, "payload": payload or {}})
 
         def fail(step: str, error: Exception):
-            detail = str(error)
-            if isinstance(error, urllib.error.HTTPError):
-                body = error.read().decode("utf-8", "ignore")[:300]
-                detail = f"HTTP {error.code} - {body}"
-            operations.append({"step": step, "status": "failed", "detail": detail})
-
-        def cleanup_ok(step: str, detail: str):
-            cleanup.append({"step": step, "status": "ok", "detail": detail})
-
-        def cleanup_fail(step: str, error: Exception):
-            detail = str(error)
-            if isinstance(error, urllib.error.HTTPError):
-                body = error.read().decode("utf-8", "ignore")[:300]
-                detail = f"HTTP {error.code} - {body}"
-            cleanup.append({"step": step, "status": "failed", "detail": detail})
+            operations.append({"step": step, "status": "failed", "detail": describe_error(error)})
 
         try:
             group = _request_api("/api/v4/groups", self._access_token, "POST", {
@@ -468,7 +471,8 @@ class LiveSession:
                 "path": group_name,
                 "visibility": "private",
             })
-            ok("创建临时群组", group.get("full_path") or group_name, {"id": group.get("id")})
+            resources["group"] = {"id": group.get("id"), "name": group.get("full_path") or group_name}
+            ok("创建临时群组", resources["group"]["name"], {"id": group.get("id")})
 
             project = _request_api("/api/v4/projects", self._access_token, "POST", {
                 "name": project_name,
@@ -477,8 +481,12 @@ class LiveSession:
                 "visibility": "private",
                 "initialize_with_readme": "true",
             })
+            resources["project"] = {
+                "id": project.get("id"),
+                "name": project.get("path_with_namespace") or project_name,
+            }
             default_branch = project.get("default_branch") or "main"
-            ok("创建临时项目", project.get("path_with_namespace") or project_name, {"id": project.get("id")})
+            ok("创建临时项目", resources["project"]["name"], {"id": project.get("id")})
 
             branch = _request_api(
                 f"/api/v4/projects/{project.get('id')}/repository/branches",
@@ -562,28 +570,89 @@ class LiveSession:
             )
             ok("关闭 Merge Request", f"!{merge_request.get('iid')} 已关闭")
         except Exception as e:
-            fail("综合演示中断", e)
-        finally:
-            if project and project.get("id"):
-                try:
-                    _request_api(f"/api/v4/projects/{project.get('id')}", self._access_token, "DELETE")
-                    cleanup_ok("删除临时项目", project.get("path_with_namespace") or str(project.get("id")))
-                except Exception as e:
-                    cleanup_fail("删除临时项目", e)
-            if group and group.get("id"):
-                try:
-                    _request_api(f"/api/v4/groups/{group.get('id')}", self._access_token, "DELETE")
-                    cleanup_ok("删除临时群组", group.get("full_path") or str(group.get("id")))
-                except Exception as e:
-                    cleanup_fail("删除临时群组", e)
+            fail("创建流程中断", e)
 
-        failed = [item for item in operations + cleanup if item.get("status") == "failed"]
+        self.full_demo_resources = resources if resources.get("group") or resources.get("project") else None
+        failed = [item for item in operations if item.get("status") == "failed"]
         return {
             "ok": not failed,
             "operations": operations,
+            "cleanup": [],
+            "cleanup_available": bool(self.full_demo_resources),
+            "resources": self.full_demo_resources or {},
+            "summary": "创建流程已执行，临时资源已保留。现在你可以点击“立即删除临时资源”亲自触发删除。",
+            "suggestion": None if not failed else "如果创建中断，页面仍会提供删除按钮清理已经创建成功的临时资源。",
+        }
+
+    def delete_full_demo_resources(self) -> dict:
+        """删除上一次综合演示创建的临时项目和群组。"""
+        if not self._access_token:
+            return {"ok": False, "error": "尚未完成授权，无法删除临时资源"}
+        if not self.full_demo_resources:
+            return {
+                "ok": False,
+                "operations": [],
+                "cleanup": [],
+                "cleanup_available": False,
+                "resources": {},
+                "summary": "当前没有待删除的综合演示临时资源。",
+            }
+
+        cleanup = []
+        resources = dict(self.full_demo_resources)
+
+        def describe_error(error: Exception) -> str:
+            if isinstance(error, urllib.error.HTTPError):
+                body = error.read().decode("utf-8", "ignore")[:300]
+                return f"HTTP {error.code} - {body}"
+            return str(error)
+
+        def cleanup_ok(step: str, detail: str):
+            cleanup.append({"step": step, "status": "ok", "detail": detail})
+
+        def cleanup_fail(step: str, error: Exception):
+            cleanup.append({"step": step, "status": "failed", "detail": describe_error(error)})
+
+        project = resources.get("project")
+        if project and project.get("id"):
+            try:
+                _request_api(f"/api/v4/projects/{project.get('id')}", self._access_token, "DELETE")
+                cleanup_ok("删除临时项目", project.get("name") or str(project.get("id")))
+                resources["project"] = None
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    cleanup_ok("删除临时项目", f"{project.get('name') or project.get('id')} 已不存在")
+                    resources["project"] = None
+                else:
+                    cleanup_fail("删除临时项目", e)
+            except Exception as e:
+                cleanup_fail("删除临时项目", e)
+
+        group = resources.get("group")
+        if group and group.get("id"):
+            try:
+                _request_api(f"/api/v4/groups/{group.get('id')}", self._access_token, "DELETE")
+                cleanup_ok("删除临时群组", group.get("name") or str(group.get("id")))
+                resources["group"] = None
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    cleanup_ok("删除临时群组", f"{group.get('name') or group.get('id')} 已不存在")
+                    resources["group"] = None
+                else:
+                    cleanup_fail("删除临时群组", e)
+            except Exception as e:
+                cleanup_fail("删除临时群组", e)
+
+        self.full_demo_resources = resources if resources.get("group") or resources.get("project") else None
+        failed = [item for item in cleanup if item.get("status") == "failed"]
+        return {
+            "ok": not failed,
+            "operations": [],
             "cleanup": cleanup,
-            "summary": "综合演示已执行，临时资源清理已尝试完成。",
-            "suggestion": None if not failed else "若失败发生在创建群组/项目，多半是当前用户没有创建权限，或 OAuth scope 没有包含 api。",
+            "cleanup_available": bool(self.full_demo_resources),
+            "resources": self.full_demo_resources or {},
+            "summary": "删除流程已执行。" if not failed else "删除流程已执行，但仍有资源需要再次处理。",
+            "suggestion": None if not failed else "如果 GitLab 正在异步删除项目，稍等几秒后可以再次点击删除按钮。",
         }
 
     def get_result(self) -> dict:
