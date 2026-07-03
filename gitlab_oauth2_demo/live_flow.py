@@ -18,6 +18,7 @@ import http.server
 import json
 import secrets
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -450,11 +451,11 @@ class LiveSession:
                 "suggestion": "为了让你明确参与创建和删除流程，每次只保留一组待删除的临时资源。",
             }
 
-        suffix = secrets.token_hex(4)
-        group_name = f"oauth2-demo-{suffix}"
-        project_name = f"oauth2-demo-project-{suffix}"
-        branch_name = f"oauth2-demo-branch-{suffix}"
-        tag_name = f"oauth2-demo-tag-{suffix}"
+        suffix = self._new_demo_suffix()
+        group_name = f"oauth2-demo-g-{suffix}"
+        project_name = f"oauth2-demo-p-{suffix}"
+        branch_name = f"oauth2-demo-b-{suffix}"
+        tag_name = f"oauth2-demo-t-{suffix}"
         file_path = f"oauth2-demo-{suffix}.md"
         encoded_file_path = urllib.parse.quote(file_path, safe="")
         operations = []
@@ -477,21 +478,11 @@ class LiveSession:
             operations.append({"step": step, "status": "failed", "detail": describe_error(error)})
 
         try:
-            group = _request_api("/api/v4/groups", self._access_token, "POST", {
-                "name": group_name,
-                "path": group_name,
-                "visibility": "private",
-            })
+            group = self._create_demo_group(group_name)
             resources["group"] = {"id": group.get("id"), "name": group.get("full_path") or group_name}
             ok("创建临时群组", resources["group"]["name"], {"id": group.get("id")})
 
-            project = _request_api("/api/v4/projects", self._access_token, "POST", {
-                "name": project_name,
-                "path": project_name,
-                "namespace_id": group.get("id"),
-                "visibility": "private",
-                "initialize_with_readme": "true",
-            })
+            project = self._create_demo_project(project_name, group.get("id"))
             resources["project"] = {
                 "id": project.get("id"),
                 "name": project.get("path_with_namespace") or project_name,
@@ -594,6 +585,40 @@ class LiveSession:
             "summary": "创建流程已执行，临时资源已保留。现在你可以点击“立即删除临时资源”亲自触发删除。",
             "suggestion": None if not failed else "如果创建中断，页面仍会提供删除按钮清理已经创建成功的临时资源。",
         }
+
+    def _new_demo_suffix(self) -> str:
+        """生成足够随机的临时资源后缀，降低 GitLab 磁盘仓库路径冲突概率。"""
+        return f"{int(time.time() * 1000)}-{secrets.token_hex(8)}"
+
+    def _create_demo_group(self, group_name: str) -> dict:
+        last_error = None
+        for attempt in range(3):
+            name = group_name if attempt == 0 else f"{group_name}-{secrets.token_hex(4)}"
+            try:
+                return _request_api("/api/v4/groups", self._access_token, "POST", {
+                    "name": name,
+                    "path": name,
+                    "visibility": "private",
+                })
+            except urllib.error.HTTPError as e:
+                last_error = f"HTTP {e.code} - {e.read().decode('utf-8', 'ignore')[:300]}"
+        raise RuntimeError(f"创建临时群组失败，已重试 3 次：{last_error}")
+
+    def _create_demo_project(self, project_name: str, namespace_id) -> dict:
+        last_error = None
+        for attempt in range(3):
+            name = project_name if attempt == 0 else f"{project_name}-{secrets.token_hex(4)}"
+            try:
+                return _request_api("/api/v4/projects", self._access_token, "POST", {
+                    "name": name,
+                    "path": name,
+                    "namespace_id": namespace_id,
+                    "visibility": "private",
+                    "initialize_with_readme": "true",
+                })
+            except urllib.error.HTTPError as e:
+                last_error = f"HTTP {e.code} - {e.read().decode('utf-8', 'ignore')[:300]}"
+        raise RuntimeError(f"创建临时项目失败，已重试 3 次：{last_error}")
 
     def delete_full_demo_resources(self) -> dict:
         """删除上一次综合演示创建的临时项目和群组。"""
