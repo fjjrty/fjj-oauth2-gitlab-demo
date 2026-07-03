@@ -1,0 +1,197 @@
+"""
+live_flow.py —— 对接【真实 GitLab】走一遍 OAuth2 授权码流程（会联网）
+
+它把 mock_flow 里模拟的每一步都换成真家伙：
+  第 1 步：拼真实的 /oauth/authorize URL，打印出来让你在浏览器打开。
+  第 2 步：你在真实 GitLab 页面登录并点“同意”。
+  第 3 步：GitLab 重定向到本机启动的一个小回调服务器，我们捕获 code。
+  第 4 步：用 urllib 向真实 /oauth/token 发 POST，用 code+secret 换 access_token。
+  第 5/6 步：带 Bearer token 调 /api/v4/projects 和 commits，打印真实数据。
+
+只用 Python 标准库（http.server + urllib），无需 pip 安装任何东西。
+
+前提：你已在 GitLab 注册好 OAuth 应用，并通过环境变量提供 client_id/secret/redirect_uri。
+      具体见 config.py 顶部说明。
+"""
+
+import http.server
+import json
+import secrets
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+
+from . import config
+
+# 用来在回调服务器线程和主线程之间传递捕获到的 query 参数
+_callback_result: dict = {}
+_callback_event = threading.Event()
+
+
+class _CallbackHandler(http.server.BaseHTTPRequestHandler):
+    """极简回调服务器：只处理 GitLab 重定向回来的那一个 GET 请求。"""
+
+    def do_GET(self):  # noqa: N802 (stdlib 要求这个方法名)
+        parsed = urllib.parse.urlparse(self.path)
+        _, _, expected_path = config.redirect_host_port()
+        if parsed.path != expected_path:
+            self.send_response(404)
+            self.end_headers()
+            return
+
+        # 解析出 code / state / error，存起来并通知主线程
+        params = dict(urllib.parse.parse_qsl(parsed.query))
+        _callback_result.update(params)
+        _callback_event.set()
+
+        # 给浏览器回一个友好的中文页面
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        if "error" in params:
+            msg = f"授权失败：{params.get('error')}。可以关闭本页返回终端查看。"
+        else:
+            msg = "授权成功！已捕获到 code，请返回终端继续查看后续步骤。"
+        self.wfile.write(f"<html><body style='font-family:sans-serif'><h2>{msg}</h2></body></html>"
+                         .encode("utf-8"))
+
+    def log_message(self, *args):
+        """静默，不往终端打 http.server 默认日志，避免干扰教学输出。"""
+        return
+
+
+def _wait_for_callback(host: str, port: int) -> dict:
+    """启动回调服务器，等 GitLab 把用户重定向回来（最多等 300 秒）。"""
+    server = http.server.HTTPServer((host, port), _CallbackHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    print(f"  [本地回调服务器已启动] 正在 {host}:{port} 等待 GitLab 回调...")
+    got = _callback_event.wait(timeout=300)
+    server.shutdown()
+    if not got:
+        raise TimeoutError("等待授权回调超时（300 秒）。")
+    return dict(_callback_result)
+
+
+def _post_token(code: str) -> dict:
+    """第 4 步：向真实 GitLab /oauth/token 换取 access_token。"""
+    url = f"{config.BASE_URL}/oauth/token"
+    data = urllib.parse.urlencode({
+        "client_id": config.CLIENT_ID,
+        "client_secret": config.CLIENT_SECRET,
+        "code": code,
+        "grant_type": "authorization_code",
+        "redirect_uri": config.REDIRECT_URI,
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST")
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _get_api(path: str, access_token: str):
+    """带 Bearer token 调 GitLab API，返回解析后的 JSON。"""
+    url = f"{config.BASE_URL}{path}"
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("Authorization", f"Bearer {access_token}")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def run() -> None:
+    print()
+    print("=" * 72)
+    print("  OAuth2 授权码流程 · 对接【真实 GitLab】（会联网）")
+    print("=" * 72)
+
+    # 前置检查：凭证是否配好
+    print("\n当前配置：")
+    print(config.describe())
+    if not config.is_ready():
+        print()
+        print("  ⚠️ 尚未配置 client_id / client_secret，无法连接真实 GitLab。")
+        print("  请先在 GitLab 注册 OAuth 应用，然后按 config.py 顶部说明设置环境变量：")
+        print("      export GITLAB_CLIENT_ID=...")
+        print("      export GITLAB_CLIENT_SECRET=...")
+        print("  配好后再运行： python -m gitlab_oauth2_demo live")
+        print("  （现在可以先运行 simulate 模式，用假数据把流程看一遍。）")
+        return
+
+    host, port, _ = config.redirect_host_port()
+    state = secrets.token_urlsafe(16)
+
+    # ---- 第 1 步：拼授权 URL ----
+    authorize_url = f"{config.BASE_URL}/oauth/authorize?" + urllib.parse.urlencode({
+        "client_id": config.CLIENT_ID,
+        "redirect_uri": config.REDIRECT_URI,
+        "response_type": "code",
+        "scope": config.SCOPE,
+        "state": state,
+    })
+    print("\n【第 1 步】把你送去 GitLab 授权。请在浏览器打开下面这个地址：")
+    print(f"\n  {authorize_url}\n")
+    try:
+        webbrowser.open(authorize_url)
+        print("  （已尝试自动打开浏览器；若没弹出，请手动复制上面地址到浏览器。）")
+    except Exception:
+        print("  （无法自动打开浏览器，请手动复制上面地址到浏览器。）")
+
+    # ---- 第 2/3 步：等回调，捕获 code ----
+    print("\n【第 2-3 步】请在 GitLab 页面登录并点“同意授权”，之后浏览器会自动跳回本机。")
+    result = _wait_for_callback(host, port)
+
+    if "error" in result:
+        print(f"\n  ❌ 授权被拒绝或失败：{result.get('error')}")
+        return
+    if result.get("state") != state:
+        print("\n  ❌ state 校验失败，可能存在 CSRF 风险，已中止。")
+        return
+    code = result.get("code")
+    print(f"\n  ✅ 已捕获授权码 code（前若干位）：{code[:10]}...  state 校验通过。")
+
+    # ---- 第 4 步：换 token ----
+    print("\n【第 4 步】后台用 code + client_secret 向 /oauth/token 换 access_token ...")
+    try:
+        token_resp = _post_token(code)
+    except urllib.error.HTTPError as e:
+        print(f"  ❌ 换取 token 失败：HTTP {e.code} {e.read().decode('utf-8', 'ignore')}")
+        return
+    except Exception as e:
+        print(f"  ❌ 换取 token 出错：{e}")
+        return
+    access_token = token_resp.get("access_token")
+    if not access_token:
+        print(f"  ❌ 响应里没有 access_token：{token_resp}")
+        return
+    masked = access_token[:6] + "****" + access_token[-4:]
+    print(f"  ✅ 拿到 access_token（脱敏）：{masked}")
+    print(f"     token_type={token_resp.get('token_type')} expires_in={token_resp.get('expires_in')}秒")
+
+    # ---- 第 5 步：调 API 取项目 ----
+    print("\n【第 5 步】带 Bearer token 调 GET /api/v4/projects?membership=true ...")
+    try:
+        projects = _get_api("/api/v4/projects?membership=true&per_page=10", access_token)
+    except Exception as e:
+        print(f"  ❌ 调用项目接口失败：{e}")
+        return
+    print(f"  ✅ 拿到 {len(projects)} 个项目：")
+    for p in projects[:10]:
+        print(f"     - [{p.get('id')}] {p.get('path_with_namespace')}")
+
+    # ---- 第 6 步：取第一个项目的 commit ----
+    if projects:
+        pid = projects[0]["id"]
+        print(f"\n【第 6 步】用同一个 token 取项目 {pid} 的最近 commit ...")
+        try:
+            commits = _get_api(f"/api/v4/projects/{pid}/repository/commits?per_page=5", access_token)
+            for c in commits[:5]:
+                print(f"     - {c.get('short_id')}  {c.get('title')}  ({c.get('author_name')})")
+        except Exception as e:
+            print(f"  （取 commit 失败，可能该项目无仓库或权限不足：{e}）")
+
+    print()
+    print("=" * 72)
+    print("  真实流程走通！你已经用 OAuth2 令牌从 GitLab 拿到了自己的项目/commit 数据。")
+    print("=" * 72)
