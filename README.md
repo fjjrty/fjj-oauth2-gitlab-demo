@@ -48,7 +48,7 @@ http://localhost:5173
 - **流程图**：看 U（用户）、C（第三方平台）、G（GitLab）之间的授权码流程。
 - **Learn**：看 OAuth2 和 GitLab 角色说明。
 - **Simulate**：离线模拟完整授权码流程。
-- **Live**：填写 GitLab OAuth 应用信息，连接真实 GitLab 跑授权。
+- **Live**：填写一个 GitLab OAuth 应用信息，然后「添加多个用户授权」，感受一个应用下多个用户各自持有独立令牌的多用户模型。
 
 ## GitLab 应用配置
 
@@ -66,21 +66,25 @@ http://localhost:5173
 - **Application ID**：填到页面的 `Client ID`
 - **Secret**：填到页面的 `Client Secret`
 
-`code` 和 `access_token` 不需要手动复制。点击授权后，GitLab 会把 `code` 回调到 `http://localhost:5173/callback`，程序再用 `code + client_secret` 换 `access_token`。授权成功后页面会展示当前用户、全部项目、分支列表、仓库目录样例，并提供三类写操作演示：
+`code` 和 `access_token` 不需要手动复制。点击授权后，GitLab 会把 `code` 回调到 `http://localhost:5173/callback`，程序再用 `code + client_secret` 换 `access_token`。
 
-- “星标项目 → 取消星标”，验证 API 写权限。
-- “创建临时分支 → 删除临时分支”，验证仓库分支操作权限。
-- “综合 CRUD 演示”，先创建临时群组、临时项目、临时分支、仓库文件、Issue、Issue 评论、Tag、Merge Request，并展示临时资源 ID；随后由你点击“立即删除临时资源”触发删除。
+## Live 页面：一个应用，多个用户（OAuth2 多用户演示）
 
-## OAuth2 与「直接配 Token」的区别（Live 页面重点演示）
+这是 Live 页面的核心，专门用来让你**真正感受到 OAuth2 的价值**——它是为「一个平台代表很多个用户、安全地访问各自数据」而生的。
 
-很多人第一次看会觉得「OAuth2 不就是拿到一个 token 去调 API 吗，和我手动配一个 Personal Access Token 有啥区别？」。Live 页面在授权成功后专门用「令牌生命周期」面板 + 对比表把差异摆出来：
+页面结构：
 
-- **令牌生命周期面板**：展示 `access_token`、`refresh_token`、`token_type`、`scope`、`expires_in`，以及一个实时的**过期倒计时**和**已静默刷新次数**——静态 PAT 根本没有这些概念。
-- **🔄 换新令牌**：用 `refresh_token` 在后台向 `/oauth/token`（`grant_type=refresh_token`）换一张新的 `access_token`。你会看到 token 变了，**但没有让你重新登录**——这就是 OAuth2 令牌能自动续期、静态 token 做不到的地方。
-- **🚫 撤销令牌**：调 `/oauth/revoke` 撤销当前令牌，程序随即用这张 token 再调一次 API，让你亲眼看到它返回 401/403 失效。静态 token 想止损只能去后台手动删。
+- **应用身份卡（全局唯一）**：展示 `base_url` / `client_id` / `scope` / `redirect_uri`。**整个公司只注册这一个应用，由平台管理员生成一次**，全体用户共用它的身份。不是每个用户各建一个应用。
+- **➕ 添加一个用户授权**：每点一次，就模拟「又一个用户」用自己的 GitLab 账号来授权（会开新窗口，可换不同 GitLab 账号登录）。授权完成后该用户自动出现在下方列表。
+- **已授权用户列表**：每个用户一张独立卡片，展示**各自互不相同的令牌**（access_token / refresh_token / scope / 过期倒计时 / 静默刷新次数 / 可见项目数），并各自带操作按钮：
+  - **🔄 换新令牌**：用该用户的 `refresh_token` 后台静默换新 access_token，**不用重新登录**。
+  - **🚫 撤销此用户令牌**：调 `/oauth/revoke` 只吊销这一个用户，随即用它再调一次 API 验证 401/403 失效，**其他用户完全不受影响**。
+  - **📂 展开数据/演示**：看该用户有权限的项目/commit，并用它的令牌执行「星标→取消星标」「建临时分支→删除」「综合 CRUD」三类可回滚写操作演示。
+  - **移除**：本地忘记该用户会话（不影响 GitLab）。
 
-一句话记忆：**静态 Token 是「一次生成、长期不变、手动管理」；OAuth2 令牌是「授权下发、短时有效、可自动续期、可随时精确吊销，用户全程不接触令牌」。**
+**为什么这样才有感？** 单机拿自己一个 token 看自己的数据，和配一个 PAT 确实没区别。但当你在列表里加到 3~5 个用户，看到「一个应用下，每个人一张独立、短命、可单独吊销的令牌」，就能体会到：换成 PAT，这意味着要让每个人手动生成密钥再复制发给平台——又麻烦又危险。
+
+一句话记忆：**静态 Token 是「每人一串、长期不变、手动管理、分不清归属」；OAuth2 是「一个应用 + 每人点一下同意 → 每人一张短时有效、可自动续期、可按人精确吊销、用户全程不接触的令牌」。**
 
 ## GitLab 在 OAuth2 中的角色
 
@@ -99,6 +103,7 @@ http://localhost:5173
 
 ## 更新记录
 
+- v2.0.0：**Live 页面重构为多用户模型**。从「全局单会话」改为「一个应用（client_id）+ 多个独立用户会话」：新增应用身份卡、「➕ 添加用户授权」、已授权用户列表（每人一张卡片、各自独立令牌与操作）。后端用 `_live_sessions`/`_live_states` 管理多会话，`/callback` 按 `state` 路由到对应用户，所有 live 操作接口改为按 `session_id` 定位用户；新增 `/api/live/users`、`/api/live/user`、`/api/live/forget-user` 接口。每个用户卡片支持换新令牌、按人精确撤销、展开查看各自数据与写操作演示，直观呈现 OAuth2「多用户」相对静态 Token 的价值。
 - v1.3.0：Live 页面授权成功后新增「令牌生命周期」面板（access_token / refresh_token / scope / 有效期倒计时 / 静默刷新次数）与「直接配 Token vs OAuth2」对比表；新增“🔄 换新令牌”（refresh_token 后台续期）和“🚫 撤销令牌”（/oauth/revoke 后立即验证失效）两个按钮，直观呈现 OAuth2 与静态 token 的核心差异。
 - v1.2.1：新增页面右上角“停止服务”按钮，避免 Windows 下 Ctrl+C 不好终止的问题。
 - v1.2.0：Live 页面新增综合 CRUD 演示，覆盖临时群组/项目/分支/文件/Issue/Tag/MR；创建和删除拆成两个按钮，便于观察 OAuth2 写操作过程。

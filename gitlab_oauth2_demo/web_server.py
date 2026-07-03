@@ -38,8 +38,10 @@ class WebHandler(http.server.BaseHTTPRequestHandler):
             api_handlers.handle_learn(self)
         elif path == "/api/live/status":
             api_handlers.handle_live_status(self)
-        elif path == "/api/live/result":
-            api_handlers.handle_live_result(self)
+        elif path == "/api/live/users":
+            api_handlers.handle_live_users(self)
+        elif path == "/api/live/user":
+            api_handlers.handle_live_user_detail(self)
         elif path == "/callback":
             api_handlers.handle_callback(self)
         else:
@@ -58,6 +60,8 @@ class WebHandler(http.server.BaseHTTPRequestHandler):
             api_handlers.handle_live_config(self)
         elif path == "/api/live/authorize":
             api_handlers.handle_live_authorize(self)
+        elif path == "/api/live/forget-user":
+            api_handlers.handle_live_forget_user(self)
         elif path == "/api/live/star-demo":
             api_handlers.handle_live_star_demo(self)
         elif path == "/api/live/branch-demo":

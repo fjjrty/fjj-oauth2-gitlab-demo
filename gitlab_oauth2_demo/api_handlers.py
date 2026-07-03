@@ -20,8 +20,36 @@ _sessions: dict = {}  # session_id -> {"session": SimulationSession, "created_at
 _sessions_lock = threading.Lock()
 _cleanup_started = False
 
-# --- Live 会话管理 ---
-_live_session = None  # 当前 LiveSession 实例（同一时刻只支持一个授权流程）
+# --- Live 会话管理（多用户模型）---
+# 关键设计：一个「应用」(client_id/secret) 下可以有很多个用户各自授权。
+# 因此这里维护一个「用户会话」字典，每个已授权用户对应一个独立的 LiveSession，
+# 各自持有互不相同的令牌，可被单独刷新/撤销 —— 这正是 OAuth2「多用户」的体现。
+_live_sessions: dict = {}      # session_id -> LiveSession
+_live_states: dict = {}        # state -> session_id（用来把 GitLab 回调路由到正确的用户会话）
+_live_lock = threading.Lock()
+
+
+def _new_live_session():
+    """创建并登记一个新的用户授权会话，返回 (session_id, LiveSession)。"""
+    from .live_flow import LiveSession
+    session = LiveSession()
+    session_id = secrets.token_hex(8)
+    session.session_id = session_id
+    with _live_lock:
+        _live_sessions[session_id] = session
+        _live_states[session.state] = session_id
+    return session_id, session
+
+
+def _get_live_session(session_id):
+    with _live_lock:
+        return _live_sessions.get(session_id)
+
+
+def _get_live_session_by_state(state):
+    with _live_lock:
+        sid = _live_states.get(state)
+        return _live_sessions.get(sid) if sid else None
 
 
 def _current_redirect_uri(handler) -> str:
@@ -172,9 +200,12 @@ def handle_live_config(handler) -> None:
 
 
 def handle_live_authorize(handler) -> None:
-    """POST /api/live/authorize — 创建 LiveSession，返回授权 URL。"""
+    """POST /api/live/authorize — 为「新的一个用户」创建授权会话，返回授权 URL。
+
+    多用户模型：每次点「添加用户授权」都会新建一个独立的 LiveSession，
+    因此同一个应用下可以并存多个用户，各自持有互不相同的令牌。
+    """
     from . import config
-    from .live_flow import LiveSession
 
     if not config.is_configured():
         _send_json(handler, {"error": "凭证未配置", "suggestion": "请先在 Live 页面填写凭证配置"}, 400)
@@ -183,132 +214,177 @@ def handle_live_authorize(handler) -> None:
     # 更新 redirect_uri 以使用当前 Web 控制台端口的 /callback。
     config.REDIRECT_URI = _current_redirect_uri(handler)
 
-    session = LiveSession()
-    # 存储 live session（全局唯一，同一时刻只支持一个授权流程）
-    global _live_session
-    _live_session = session
-
+    session_id, session = _new_live_session()
     _send_json(handler, {
+        "session_id": session_id,
         "authorize_url": session.get_authorize_url(),
         "state": session.state,
     })
 
 
-def handle_live_result(handler) -> None:
-    """GET /api/live/result — 返回授权完成后的结果。"""
-    global _live_session
-    if _live_session is None:
+def handle_live_users(handler) -> None:
+    """GET /api/live/users — 返回当前应用下所有用户会话的卡片列表 + 应用身份信息。"""
+    from . import config
+    with _live_lock:
+        sessions = list(_live_sessions.values())
+    users = [s.get_card() for s in sessions]
+    # 按拿到令牌的时间排序，未完成的排在最后
+    users.sort(key=lambda c: (c.get("obtained_at") is None, c.get("obtained_at") or 0))
+    _send_json(handler, {
+        "app": {
+            "base_url": config.BASE_URL,
+            "client_id": config.CLIENT_ID,
+            "scope": config.SCOPE,
+            "redirect_uri": config.REDIRECT_URI,
+        },
+        "users": users,
+        "user_count": len(users),
+        "authorized_count": sum(1 for u in users if u.get("status") == "success"),
+    })
+
+
+def handle_live_user_detail(handler) -> None:
+    """GET /api/live/user?session_id=xxx — 返回某个用户会话的完整结果。"""
+    import urllib.parse
+    parsed = urllib.parse.urlparse(handler.path)
+    params = dict(urllib.parse.parse_qsl(parsed.query))
+    session = _get_live_session(params.get("session_id"))
+    if session is None:
         _send_json(handler, {"status": "waiting"})
         return
-    _send_json(handler, _live_session.get_result())
+    _send_json(handler, session.get_result())
 
 
-def handle_live_star_demo(handler) -> None:
-    """POST /api/live/star-demo — 执行一次可回滚的写权限演示。"""
-    global _live_session
-    if _live_session is None or _live_session.status != "success":
-        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
-        return
-
+def handle_live_forget_user(handler) -> None:
+    """POST /api/live/forget-user — 从列表移除一个用户会话（本地忘记，不影响 GitLab）。"""
     body = _read_json_body(handler)
     if body is None:
         return
-    result = _live_session.run_star_demo(body.get("project_id"))
+    session_id = body.get("session_id")
+    with _live_lock:
+        session = _live_sessions.pop(session_id, None)
+        if session is not None:
+            _live_states.pop(session.state, None)
+    _send_json(handler, {"ok": session is not None})
+
+
+def _resolve_session(handler, body=None):
+    """从请求 body 里取 session_id 并定位对应的用户会话。"""
+    if body is None:
+        body = _read_json_body(handler)
+    if body is None:
+        return None, None
+    session = _get_live_session(body.get("session_id"))
+    return session, body
+
+
+def handle_live_star_demo(handler) -> None:
+    """POST /api/live/star-demo — 用「指定用户」的令牌执行一次可回滚写权限演示。"""
+    session, body = _resolve_session(handler)
+    if body is None:
+        return
+    if session is None or session.status != "success":
+        _send_json(handler, {"ok": False, "error": "该用户尚未完成 OAuth2 授权"}, 400)
+        return
+    result = session.run_star_demo(body.get("project_id"))
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
 def handle_live_branch_demo(handler) -> None:
-    """POST /api/live/branch-demo — 执行一次可回滚的分支写操作演示。"""
-    global _live_session
-    if _live_session is None or _live_session.status != "success":
-        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
-        return
-
-    body = _read_json_body(handler)
+    """POST /api/live/branch-demo — 用「指定用户」的令牌执行一次可回滚分支写操作演示。"""
+    session, body = _resolve_session(handler)
     if body is None:
         return
-    result = _live_session.run_branch_demo(body.get("project_id"))
+    if session is None or session.status != "success":
+        _send_json(handler, {"ok": False, "error": "该用户尚未完成 OAuth2 授权"}, 400)
+        return
+    result = session.run_branch_demo(body.get("project_id"))
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
-
-
 def handle_live_full_demo(handler) -> None:
-    """POST /api/live/full-demo — 执行临时群组/项目等综合 CRUD 演示。"""
-    global _live_session
-    if _live_session is None or _live_session.status != "success":
-        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
+    """POST /api/live/full-demo — 用「指定用户」的令牌执行综合 CRUD 演示。"""
+    session, body = _resolve_session(handler)
+    if body is None:
         return
-
-    result = _live_session.run_full_demo()
+    if session is None or session.status != "success":
+        _send_json(handler, {"ok": False, "error": "该用户尚未完成 OAuth2 授权"}, 400)
+        return
+    result = session.run_full_demo()
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
 def handle_live_full_demo_cleanup(handler) -> None:
-    """POST /api/live/full-demo-cleanup — 删除综合演示创建的临时资源。"""
-    global _live_session
-    if _live_session is None or _live_session.status != "success":
-        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
+    """POST /api/live/full-demo-cleanup — 删除「指定用户」综合演示创建的临时资源。"""
+    session, body = _resolve_session(handler)
+    if body is None:
         return
-
-    result = _live_session.delete_full_demo_resources()
+    if session is None or session.status != "success":
+        _send_json(handler, {"ok": False, "error": "该用户尚未完成 OAuth2 授权"}, 400)
+        return
+    result = session.delete_full_demo_resources()
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
 def handle_live_refresh_token(handler) -> None:
-    """POST /api/live/refresh-token — 用 refresh_token 静默换新 access_token。"""
-    global _live_session
-    if _live_session is None or _live_session.status not in ("success", "revoked"):
-        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
+    """POST /api/live/refresh-token — 用「指定用户」的 refresh_token 静默换新 access_token。"""
+    session, body = _resolve_session(handler)
+    if body is None:
         return
-
-    result = _live_session.refresh_access_token()
+    if session is None or session.status != "success":
+        _send_json(handler, {"ok": False, "error": "该用户尚未完成 OAuth2 授权"}, 400)
+        return
+    result = session.refresh_access_token()
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
 def handle_live_revoke_token(handler) -> None:
-    """POST /api/live/revoke-token — 撤销当前 access_token 并验证其失效。"""
-    global _live_session
-    if _live_session is None or _live_session.status not in ("success", "revoked"):
-        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
-        return
+    """POST /api/live/revoke-token — 撤销「指定用户」的 access_token 并验证其失效。
 
-    result = _live_session.revoke_access_token()
+    多用户重点：只吊销这一个用户的令牌，其他用户不受影响。
+    """
+    session, body = _resolve_session(handler)
+    if body is None:
+        return
+    if session is None or session.status != "success":
+        _send_json(handler, {"ok": False, "error": "该用户尚未完成 OAuth2 授权"}, 400)
+        return
+    result = session.revoke_access_token()
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
 def handle_callback(handler) -> None:
-    """GET /callback — 处理 GitLab 授权回调。"""
+    """GET /callback — 处理 GitLab 授权回调，按 state 路由到对应的用户会话。"""
     import urllib.parse
-    global _live_session
 
     parsed = urllib.parse.urlparse(handler.path)
     params = dict(urllib.parse.parse_qsl(parsed.query))
+    state = params.get("state", "")
+    session = _get_live_session_by_state(state)
 
     if "error" in params:
-        # GitLab 返回错误
-        if _live_session:
-            _live_session.status = "error"
-            _live_session.error = f"GitLab 拒绝授权: {params.get('error')}"
-            _live_session.suggestion = "用户拒绝了授权请求，或 OAuth 应用配置有误"
+        if session:
+            session.status = "error"
+            session.error = f"GitLab 拒绝授权: {params.get('error')}"
+            session.suggestion = "用户拒绝了授权请求，或 OAuth 应用配置有误"
         html = ("<html><body style='font-family:sans-serif;text-align:center;padding:2rem'>"
                 f"<h2>❌ 授权失败</h2><p>{params.get('error', '未知错误')}</p>"
                 "<p>请关闭此页面，回到控制台查看详情。</p></body></html>")
-    elif _live_session is None:
+    elif session is None:
         html = ("<html><body style='font-family:sans-serif;text-align:center;padding:2rem'>"
-                "<h2>⚠️ 无活跃授权会话</h2>"
-                "<p>请先在控制台点击「开始授权」。</p></body></html>")
+                "<h2>⚠️ 找不到对应的授权会话</h2>"
+                "<p>请回到控制台，重新点击「添加用户授权」。</p></body></html>")
     else:
         code = params.get("code", "")
-        state = params.get("state", "")
-        _live_session.handle_callback(code, state)
-        if _live_session.status == "success":
+        session.handle_callback(code, state)
+        if session.status == "success":
+            uname = (session.user or {}).get("username") or (session.user or {}).get("name") or "该用户"
             html = ("<html><body style='font-family:sans-serif;text-align:center;padding:2rem'>"
                     "<h2>✅ 授权成功！</h2>"
-                    "<p>已获取到 access_token，请关闭此页面回到控制台查看结果。</p></body></html>")
+                    f"<p>已获取到 <b>{uname}</b> 的 access_token，请关闭此页面回到控制台查看多用户列表。</p></body></html>")
         else:
             html = ("<html><body style='font-family:sans-serif;text-align:center;padding:2rem'>"
-                    f"<h2>❌ 授权处理失败</h2><p>{_live_session.error or '未知错误'}</p>"
+                    f"<h2>❌ 授权处理失败</h2><p>{session.error or '未知错误'}</p>"
                     "<p>请关闭此页面，回到控制台查看详情。</p></body></html>")
 
     body = html.encode("utf-8")

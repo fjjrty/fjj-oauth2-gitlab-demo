@@ -10,9 +10,16 @@ Python 包 `gitlab_oauth2_demo`，命令行入口 `python -m gitlab_oauth2_demo 
 
 - `learn`（对应 `concepts.py`）：离线纯文字讲解。内容涵盖 OAuth2 解决的问题、四个角色（Resource Owner / Client / Authorization Server / Resource Server）及其在 GitLab 场景的对应、授权码流程 6 步、GitLab 侧要提供/配置什么、access_token/refresh_token/state/code 的含义。
 - `simulate`（对应 `mock_flow.py`）：离线、进程内模拟。用 `FakeGitLab`（同时扮演授权服务器与资源服务器）和 `FakeClient`（第三方平台）把授权码流程完整演一遍，逐步打印每个 HTTP 请求/响应并配中文解说，含 state 校验、code 一次性、scope 校验、无效 token 被拒等细节。默认分步等回车，`--no-pause` 可一口气跑完。
-- `live`（对应 `live_flow.py`）：联网对接真实 GitLab。用 stdlib `http.server` 起本地回调服务器捕获 code，用 `urllib` 向 `/oauth/token` 换 access_token，再带 Bearer token 调 `/api/v4/projects` 与 commits。凭证通过环境变量经 `config.py` 注入，未配置时给出友好提示。授权成功后，Web 控制台的 Live 页额外展示「令牌生命周期」面板（access_token / refresh_token / scope / expires_in 有效期倒计时 / 已静默刷新次数）与「直接配 Token vs OAuth2」对比表，并提供两个动作按钮，用来凸显 OAuth2 与静态 token 的差异：
-  - **换新令牌**：调 `/oauth/token`（`grant_type=refresh_token`）用 refresh_token 在后台静默换一张新的 access_token，不打扰用户重新登录，展示令牌自动续期。
-  - **撤销令牌**：调 `/oauth/revoke` 撤销当前 access_token，随后立刻用该 token 再调一次 API，验证其失效（401/403），展示令牌可随时精确吊销。撤销只设置 `revoked` 标记、不改 `status`，结果面板仍可渲染。
+- `live`（对应 `live_flow.py`）：联网对接真实 GitLab，采用**多用户模型**。核心理念：一个「应用」(client_id/secret，管理员注册一次) 下可以有很多个「用户」各自授权、各自持有独立令牌。Web 控制台 Live 页结构：
+  - **应用身份卡**：全局唯一，展示 base_url / client_id / scope / redirect_uri。
+  - **「➕ 添加一个用户授权」**：每点一次就新建一个独立的 `LiveSession`（各有独立 `state` 和 `session_id`），开新窗口去 GitLab 授权，可用不同 GitLab 账号模拟不同用户。
+  - **已授权用户列表**：每个用户一张卡片，展示各自的 access_token / refresh_token / scope / 过期倒计时 / 静默刷新次数 / 可见项目数，并各自带「换新令牌」「撤销此用户令牌」「展开数据/演示」「移除」按钮。展开后可看该用户可见的项目/commit，并执行星标、临时分支、综合 CRUD 三类写操作演示。
+  - **对比表**：并排讲清「直接配 Token vs OAuth2」尤其在多用户场景的差异。
+  后端要点：`api_handlers.py` 用 `_live_sessions`（session_id→LiveSession）和 `_live_states`（state→session_id）两个字典管理多会话；`/callback` 按回调里的 `state` 路由到正确的用户会话；所有 live 操作类接口（refresh/revoke/star/branch/full-demo 等）都要求 body 带 `session_id` 定位具体用户。关键动作：
+  - **换新令牌**：调 `/oauth/token`（`grant_type=refresh_token`）用该用户的 refresh_token 后台静默换新 access_token，不打扰用户重新登录。
+  - **撤销令牌**：调 `/oauth/revoke` 撤销该用户 access_token，随后立刻用它再调一次 API 验证失效（401/403），且不影响其他用户。撤销只设置 `revoked` 标记、不改 `status`。
+  - 相关接口：`GET /api/live/users`（列表+应用信息）、`GET /api/live/user?session_id=`（单用户完整数据）、`POST /api/live/authorize`（新增一个用户会话）、`POST /api/live/forget-user`（本地移除一个用户，不影响 GitLab）。
+  凭证通过环境变量经 `config.py` 注入，未配置时先显示配置表单。CLI 的 `live` 单用户流程（`LiveSession.run()` 之外的模块级 `run()`）仍保留。
 
 ## 关键约束
 

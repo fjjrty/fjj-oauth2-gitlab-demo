@@ -262,6 +262,7 @@ class LiveSession:
 
     def __init__(self):
         self.state = secrets.token_urlsafe(16)
+        self.session_id = None   # 由 api_handlers 分配，用来在多用户列表里定位这一个用户
         self.status = "waiting"  # waiting | success | error
         self.error = None
         self.suggestion = None
@@ -846,7 +847,7 @@ class LiveSession:
 
     def get_result(self) -> dict:
         """返回当前状态数据。"""
-        result = {"status": self.status}
+        result = {"status": self.status, "session_id": self.session_id}
         if self.status == "success":
             result["token_masked"] = self.token_masked
             # 令牌生命周期信息：这些字段是 OAuth2 令牌独有、静态 PAT 没有的。
@@ -872,6 +873,40 @@ class LiveSession:
             result["error"] = self.error
             result["suggestion"] = self.suggestion
         return result
+
+    def get_card(self) -> dict:
+        """返回用于「多用户列表」的精简卡片数据（不含大列表，减小体积）。
+
+        多用户视角的核心：同一个应用(client_id) 下，每个授权用户是一张独立卡片，
+        各自持有互不相同的令牌、只能看到各自有权限的数据、可被单独刷新/撤销。
+        """
+        card = {
+            "session_id": self.session_id,
+            "status": self.status,
+            "revoked": self.revoked,
+        }
+        if self.status == "success":
+            username = None
+            name = None
+            if self.user:
+                username = self.user.get("username")
+                name = self.user.get("name")
+            card.update({
+                "username": username,
+                "name": name,
+                "token_masked": self.token_masked,
+                "refresh_token_masked": self.refresh_token_masked,
+                "scope": self.scope,
+                "expires_in": self.expires_in,
+                "obtained_at": self.obtained_at,
+                "refresh_count": self.refresh_count,
+                "project_count": len(self.projects) if self.projects else 0,
+                "can_refresh": bool(self._refresh_token) and not self.revoked,
+                "can_revoke": bool(self._access_token) and not self.revoked,
+            })
+        elif self.status == "error":
+            card["error"] = self.error
+        return card
 
     def _exchange_token(self, code: str) -> dict:
         """向 GitLab /oauth/token 换取 access_token。"""

@@ -211,6 +211,54 @@ body {
 .compare-table td:nth-child(2) { color: #a1451f; }
 .compare-table td:nth-child(3) { color: #1b7a3d; }
 
+/* Live 多用户控制台 */
+.app-card {
+  background: #1a1a2e; color: #fff; border-radius: 12px;
+  padding: 1.1rem 1.25rem; margin-bottom: 1rem;
+}
+.app-card-badge { font-size: 0.95rem; font-weight: 600; color: #ffd54f; }
+.app-card .token-field { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); }
+.app-card .token-label { color: #b9c2d0; }
+.app-card .token-value { color: #fff; }
+.live-actions { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+.btn-sm { padding: 0.4rem 0.8rem; font-size: 0.82rem; }
+.info-box {
+  background: #e3f2fd; border: 1px solid #90caf9; color: #0d47a1;
+  border-radius: 8px; padding: 0.75rem 0.9rem; margin-bottom: 0.75rem; font-size: 0.88rem;
+}
+.users-head { margin: 1.25rem 0 0.5rem; }
+.users-head h3 { font-size: 1.1rem; }
+.empty-users {
+  background: #fff; border: 1px dashed #cfd8dc; border-radius: 10px;
+  padding: 1.5rem; color: #78909c; text-align: center; font-size: 0.9rem;
+}
+.user-card {
+  background: #fff; border: 1px solid #e0e0e0; border-left: 4px solid #4caf50;
+  border-radius: 10px; padding: 1rem 1.1rem; margin-bottom: 0.85rem;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.05);
+}
+.user-card.pending { border-left-color: #ffb300; opacity: 0.95; }
+.user-card.revoked { border-left-color: #e53935; background: #fff5f5; }
+.user-card-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.6rem; flex-wrap: wrap; }
+.user-avatar { font-size: 1.2rem; }
+.user-name { font-weight: 700; font-size: 1rem; }
+.user-login { color: #789; font-size: 0.85rem; }
+.user-status { font-size: 0.78rem; padding: 2px 8px; border-radius: 10px; }
+.user-status.ok { background: #e8f5e9; color: #2e7d32; }
+.user-status.waiting { background: #fff8e1; color: #8d6e00; }
+.user-status.revoked-tag { background: #ffebee; color: #c62828; }
+.user-card .token-grid { margin-bottom: 0.6rem; }
+.user-op-result:not(:empty) { margin-top: 0.5rem; }
+.user-detail:not(:empty) {
+  margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px dashed #e0e0e0;
+}
+.user-detail h4 { margin: 0.8rem 0 0.4rem; font-size: 0.9rem; }
+.user-detail table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.user-detail th, .user-detail td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid #eee; }
+.user-detail th { background: #f5f5f5; }
+.demo-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.75rem; }
+.demo-result:not(:empty) { margin-top: 0.6rem; }
+
 .step-card {
   background: #fff; border-radius: 8px; padding: 1.25rem;
   margin-bottom: 1rem; box-shadow: 0 1px 4px rgba(0,0,0,0.06);
@@ -542,10 +590,8 @@ function appendError(msg) {
 }
 
 // --- Live 视图 ---
-var livePolling = null;
-
 function renderLive() {
-  if (livePolling) { clearInterval(livePolling); livePolling = null; }
+  stopLivePolling();
   app.innerHTML = '<div class=\"loading\">检查凭证配置...</div>';
   fetchAPI('/api/live/status').then(function(data) {
     if (data.configured) {
@@ -599,300 +645,332 @@ function renderLiveForm(statusData) {
   };
 }
 
+// ===========================================================================
+// Live 多用户控制台
+// 核心理念：一个「应用」(client_id) 下，很多个「用户」各自授权、各自持有独立令牌。
+// 这才是 OAuth2 相对「直接配一个 Token」的真正价值所在。
+// ===========================================================================
+
+var liveUserPolling = null;      // 轮询用户列表（用来捕获新授权用户回调完成）
+var liveCountdownTimer = null;   // 统一的令牌过期倒计时
+var expandedSessions = {};       // session_id -> true，记录哪些用户卡片展开了详情
+
 function renderLiveReady(statusData) {
   app.innerHTML =
-    '<h2 style=\"margin-bottom:1rem\">Live — 连接真实 GitLab</h2>' +
-    '<div class=\"live-status configured\">' +
-      '<strong>✅ 凭证已配置</strong><pre style=\"margin-top:0.5rem;font-size:0.8rem\">' +
-      escapeHtml(statusData.config_summary || '') + '</pre></div>' +
-    '<div style=\"margin-top:1rem\">' +
-      '<button class=\"btn btn-warning\" id=\"btn-authorize\">开始 OAuth2 授权</button>' +
-      ' <button class=\"btn btn-secondary\" id=\"btn-reconfig\">重新配置</button>' +
+    '<h2 style=\"margin-bottom:0.5rem\">Live — 一个应用，多个用户（OAuth2 多用户演示）</h2>' +
+    '<p style=\"color:#666;margin-bottom:1rem\">下面这张卡片是<strong>应用身份</strong>：全公司只注册这一个，' +
+    '由平台管理员生成。每点一次「添加用户授权」，就模拟<strong>又一个用户</strong>用自己的 GitLab 账号来授权，' +
+    '你会看到他们各自拿到<strong>互不相同的令牌</strong>。</p>' +
+    // 应用身份卡（唯一，全体用户共享）
+    '<div class=\"app-card\">' +
+      '<div class=\"app-card-badge\">🏢 应用身份（Application）· 全局唯一 · 管理员注册一次</div>' +
+      '<div class=\"token-grid\" style=\"margin-top:0.6rem\">' +
+        appField('GitLab 地址', statusData.base_url || '—') +
+        appField('client_id', statusData.client_id || '—') +
+        appField('scope（可申请的权限）', statusData.scope || '—') +
+        appField('redirect_uri', statusData.redirect_uri || '—') +
+      '</div>' +
     '</div>' +
-    '<div id=\"live-result\"></div>';
+    '<div class=\"live-actions\">' +
+      '<button class=\"btn btn-warning\" id=\"btn-add-user\">➕ 添加一个用户授权</button>' +
+      '<button class=\"btn btn-secondary\" id=\"btn-reconfig\">重新配置应用</button>' +
+    '</div>' +
+    '<div id=\"add-user-hint\"></div>' +
+    // 用户列表
+    '<div class=\"users-head\"><h3 id=\"users-title\">已授权用户（0）</h3></div>' +
+    '<div id=\"user-list\"><div class=\"loading\">加载用户列表...</div></div>' +
+    // 概念对比表
+    renderTokenVsOauthCompare();
 
-  document.getElementById('btn-authorize').onclick = doAuthorize;
+  document.getElementById('btn-add-user').onclick = doAddUserAuthorize;
   document.getElementById('btn-reconfig').onclick = function() {
+    stopLivePolling();
     fetchAPI('/api/live/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reset: true })
     }).then(function() { renderLive(); });
   };
+
+  refreshUserList();
+  startLivePolling();
+  startLiveCountdown();
 }
 
-function doAuthorize() {
-  var btn = document.getElementById('btn-authorize');
-  btn.disabled = true; btn.textContent = '请求中...';
-  fetchAPI('/api/live/authorize', { method: 'POST' }).then(function(data) {
-    if (data.authorize_url) {
-      window.open(data.authorize_url, '_blank');
-      btn.textContent = '等待授权回调...';
-      document.getElementById('live-result').innerHTML =
-        '<p style=\"margin-top:1rem;color:#666\">已在新窗口打开 GitLab 授权页，请登录并同意授权。完成后此处将自动刷新结果。</p>';
-      startPolling();
-    }
-  }).catch(function(e) {
-    btn.disabled = false; btn.textContent = '开始 OAuth2 授权';
-    document.getElementById('live-result').innerHTML =
-      '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
-      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
-  });
+function appField(label, value) {
+  return '<div class=\"token-field\"><span class=\"token-label\">' + escapeHtml(label) +
+    '</span><span class=\"token-value\">' + escapeHtml(value) + '</span></div>';
 }
 
-function startPolling() {
-  if (livePolling) clearInterval(livePolling);
-  livePolling = setInterval(function() {
-    fetchAPI('/api/live/result').then(function(data) {
-      if (data.status === 'waiting') return;
-      clearInterval(livePolling); livePolling = null;
-      if (data.status === 'success') {
-        renderLiveSuccess(data);
-      } else {
-        document.getElementById('live-result').innerHTML =
-          '<div class=\"error-box\">' + escapeHtml(data.error || '授权失败') +
-          (data.suggestion ? '<div class=\"suggestion\">' + escapeHtml(data.suggestion) + '</div>' : '') + '</div>';
-      }
-    });
-  }, 2000);
-}
-
-function renderLiveSuccess(data) {
-  var html = '<div class=\"live-result\"><h3>✅ 授权成功</h3>' +
-    '<p><strong>Access Token (脱敏):</strong> <code>' + escapeHtml(data.token_masked || '') + '</code></p>';
-  html += renderTokenLifecycle(data);
-  html += renderTokenVsOauthCompare();
-  if (data.user) {
-    html += '<h4 style=\"margin:1rem 0 0.5rem\">当前用户</h4>' +
-      '<table><tr><th>ID</th><th>用户名</th><th>名称</th><th>邮箱</th></tr>' +
-      '<tr><td>' + escapeHtml(data.user.id || '') + '</td><td>' + escapeHtml(data.user.username || '') +
-      '</td><td>' + escapeHtml(data.user.name || '') + '</td><td>' +
-      escapeHtml(data.user.email || data.user.public_email || '') + '</td></tr></table>';
-  }
-  if (data.projects && data.projects.length) {
-    var projectCount = data.project_count || data.projects.length;
-    html += '<h4 style=\"margin:1rem 0 0.5rem\">全部项目（' + projectCount + '）</h4>' +
-      '<table><tr><th>ID</th><th>项目路径</th></tr>';
-    data.projects.forEach(function(p) {
-      html += '<tr><td>' + p.id + '</td><td>' + escapeHtml(p.path_with_namespace || p.name) + '</td></tr>';
-    });
-    html += '</table>';
-  }
-  if (data.branches && data.branches.length) {
-    html += '<h4 style=\"margin:1rem 0 0.5rem\">分支列表样例</h4>' +
-      '<table><tr><th>分支</th><th>默认</th><th>保护</th></tr>';
-    data.branches.forEach(function(branch) {
-      html += '<tr><td>' + escapeHtml(branch.name || '') + '</td><td>' +
-        (branch.default ? '是' : '否') + '</td><td>' + (branch.protected ? '是' : '否') + '</td></tr>';
-    });
-    html += '</table>';
-  }
-  if (data.repository_tree && data.repository_tree.length) {
-    html += '<h4 style=\"margin:1rem 0 0.5rem\">仓库目录样例</h4>' +
-      '<table><tr><th>类型</th><th>路径</th></tr>';
-    data.repository_tree.forEach(function(item) {
-      html += '<tr><td>' + escapeHtml(item.type || '') + '</td><td>' + escapeHtml(item.path || item.name || '') + '</td></tr>';
-    });
-    html += '</table>';
-  }
-  if (data.commits && data.commits.length) {
-    html += '<h4 style=\"margin:1rem 0 0.5rem\">最近 Commits</h4><table><tr><th>SHA</th><th>标题</th><th>作者</th></tr>';
-    data.commits.forEach(function(c) {
-      html += '<tr><td><code>' + escapeHtml(c.short_id || c.id || '') + '</code></td>' +
-        '<td>' + escapeHtml(c.title || '') + '</td><td>' + escapeHtml(c.author_name || '') + '</td></tr>';
-    });
-    html += '</table>';
-  }
-  if (data.write_demo_available && data.projects && data.projects.length) {
-    html += '<div style=\"margin-top:1rem\">' +
-      '<button class=\"btn btn-warning\" id=\"btn-star-demo\" data-project-id=\"' + data.projects[0].id + '\">执行写操作演示</button>' +
-      '<div id=\"write-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
-  }
-  if (data.branch_demo_available && data.projects && data.projects.length) {
-    html += '<div style=\"margin-top:0.75rem\">' +
-      '<button class=\"btn btn-warning\" id=\"btn-branch-demo\" data-project-id=\"' + data.projects[0].id + '\">创建临时分支并删除</button>' +
-      '<div id=\"branch-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
-  }
-  if (data.full_demo_available) {
-    html += '<div style=\"margin-top:0.75rem\">' +
-      '<button class=\"btn btn-warning\" id=\"btn-full-demo\">创建临时资源</button>' +
-      '<div id=\"full-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
-  }
-  html += '</div>';
-  document.getElementById('live-result').innerHTML = html;
-  bindTokenLifecycleButtons();
-  var starDemoBtn = document.getElementById('btn-star-demo');
-  if (starDemoBtn) { starDemoBtn.onclick = runStarDemo; }
-  var branchDemoBtn = document.getElementById('btn-branch-demo');
-  if (branchDemoBtn) { branchDemoBtn.onclick = runBranchDemo; }
-  var fullDemoBtn = document.getElementById('btn-full-demo');
-  if (fullDemoBtn) { fullDemoBtn.onclick = runFullDemo; }
-  var btn = document.getElementById('btn-authorize');
-  if (btn) { btn.disabled = false; btn.textContent = '重新授权'; }
-  startTokenCountdown();
-}
-
-// --- 令牌生命周期面板：展示 OAuth2 令牌区别于静态 token 的关键特征 ---
-var tokenCountdownTimer = null;
-
-function renderTokenLifecycle(data) {
-  var html = '<div class=\"token-panel\">' +
-    '<h4 class=\"token-panel-title\">🔑 令牌生命周期（这是 OAuth2 和「直接配 Token」最大的不同）</h4>' +
-    '<div class=\"token-grid\">';
-  html += tokenField('access_token（脱敏）', data.token_masked || '—');
-  html += tokenField('refresh_token（脱敏）', data.refresh_token_masked || '（本次未返回）');
-  html += tokenField('token_type', data.token_type || '—');
-  html += tokenField('scope（授权范围）', data.scope || '—');
-  var expiresText = data.expires_in ? (data.expires_in + ' 秒') : '—';
-  html += tokenField('expires_in（有效期）', expiresText);
-  html += '<div class=\"token-field\"><span class=\"token-label\">距离过期</span>' +
-    '<span class=\"token-value\" id=\"token-countdown\" data-obtained=\"' + (data.obtained_at || '') +
-    '\" data-expires=\"' + (data.expires_in || '') + '\">计算中...</span></div>';
-  html += tokenField('已静默刷新次数', String(data.refresh_count || 0));
-  html += '</div>';
-
-  // 操作按钮：刷新 / 撤销
-  html += '<div class=\"token-actions\">';
-  if (data.can_refresh) {
-    html += '<button class=\"btn btn-primary\" id=\"btn-refresh-token\">🔄 用 refresh_token 换新令牌</button>';
-  }
-  if (data.can_revoke) {
-    html += '<button class=\"btn btn-danger\" id=\"btn-revoke-token\">🚫 撤销当前令牌</button>';
-  }
-  if (data.revoked) {
-    html += '<span class=\"token-revoked-tag\">当前令牌已被撤销</span>';
-  }
-  html += '</div>';
-  html += '<div id=\"token-op-result\"></div>';
-  html += '<p class=\"token-hint\">试试点「换新令牌」：你会看到 access_token 变了，但<strong>没有让你重新登录</strong>——' +
-    '这是 refresh_token 在后台悄悄续期。再点「撤销当前令牌」，程序会立刻用这张 token 调一次 API，让你看到它变成 401 失效。' +
-    '静态配置的 Token 这两件事都做不到。</p>';
-  html += '</div>';
-  return html;
-}
-
+// 令牌字段小方块（用户卡片里展示单条令牌信息）
 function tokenField(label, value) {
   return '<div class=\"token-field\"><span class=\"token-label\">' + escapeHtml(label) +
     '</span><span class=\"token-value\">' + escapeHtml(value) + '</span></div>';
 }
 
-function renderTokenVsOauthCompare() {
-  return '<div class=\"compare-wrap\">' +
-    '<h4 class=\"token-panel-title\">🆚 直接配 Token vs OAuth2 授权</h4>' +
-    '<table class=\"compare-table\">' +
-    '<tr><th>对比项</th><th>直接配 Token（PAT）</th><th>OAuth2 授权码</th></tr>' +
-    '<tr><td>怎么拿到</td><td>去 GitLab 后台手动生成，复制粘贴</td><td>用户在 GitLab 点「同意授权」自动下发</td></tr>' +
-    '<tr><td>是否会过期</td><td>通常长期有效 / 手动设过期</td><td>短时效（如 2 小时），到点自动失效</td></tr>' +
-    '<tr><td>过期后怎么办</td><td>人工再去后台重新生成</td><td>后台用 refresh_token 自动续期，用户无感</td></tr>' +
-    '<tr><td>权限范围</td><td>创建时勾一次，较粗放</td><td>每次授权按 scope 精确控制</td></tr>' +
-    '<tr><td>能否随时撤销</td><td>只能去后台手动删</td><td>调 /oauth/revoke 即时精确吊销</td></tr>' +
-    '<tr><td>用户碰不碰到令牌</td><td>要亲手复制这串密钥</td><td>全程不接触，令牌只在后台流转</td></tr>' +
-    '</table></div>';
+function stopLivePolling() {
+  if (liveUserPolling) { clearInterval(liveUserPolling); liveUserPolling = null; }
+  if (liveCountdownTimer) { clearInterval(liveCountdownTimer); liveCountdownTimer = null; }
 }
 
-function startTokenCountdown() {
-  if (tokenCountdownTimer) { clearInterval(tokenCountdownTimer); tokenCountdownTimer = null; }
-  function tick() {
-    var el = document.getElementById('token-countdown');
-    if (!el) { if (tokenCountdownTimer) { clearInterval(tokenCountdownTimer); tokenCountdownTimer = null; } return; }
-    var obtained = parseFloat(el.dataset.obtained);
-    var expires = parseFloat(el.dataset.expires);
-    if (!obtained || !expires) { el.textContent = '—'; return; }
-    var left = Math.floor(obtained + expires - (Date.now() / 1000));
-    if (left <= 0) {
-      el.textContent = '已过期（可点「换新令牌」续期）';
-      el.classList.add('token-expired');
-    } else {
-      var m = Math.floor(left / 60), s = left % 60;
-      el.textContent = m + ' 分 ' + s + ' 秒后过期';
-      el.classList.remove('token-expired');
+function startLivePolling() {
+  if (liveUserPolling) clearInterval(liveUserPolling);
+  liveUserPolling = setInterval(refreshUserList, 2500);
+}
+
+// --- 新增一个用户授权：开新窗口去 GitLab，让「这一个用户」登录同意 ---
+function doAddUserAuthorize() {
+  var btn = document.getElementById('btn-add-user');
+  var hint = document.getElementById('add-user-hint');
+  btn.disabled = true; btn.textContent = '请求授权 URL...';
+  fetchAPI('/api/live/authorize', { method: 'POST' }).then(function(data) {
+    if (data.authorize_url) {
+      window.open(data.authorize_url, '_blank');
+      hint.innerHTML = '<div class=\"info-box\">已为<strong>新用户</strong>打开 GitLab 授权页（新窗口）。' +
+        '请在那边登录并点「同意授权」——可以换个 GitLab 账号登录，模拟「另一个用户」。' +
+        '完成后这个用户会自动出现在下面的列表里。</div>';
+      // 列表轮询会自动把新授权的用户显示出来
+      setTimeout(refreshUserList, 1500);
     }
+  }).catch(function(e) {
+    hint.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+  }).finally(function() {
+    btn.disabled = false; btn.textContent = '➕ 添加一个用户授权';
+  });
+}
+
+// --- 拉取并渲染用户列表 ---
+function refreshUserList() {
+  if (getRoute() !== 'live') { stopLivePolling(); return; }
+  fetchAPI('/api/live/users').then(function(data) {
+    renderUserList(data);
+  }).catch(function() { /* 轮询失败静默 */ });
+}
+
+function renderUserList(data) {
+  var listEl = document.getElementById('user-list');
+  var titleEl = document.getElementById('users-title');
+  if (!listEl) return;
+  var users = data.users || [];
+  if (titleEl) {
+    titleEl.textContent = '已授权用户（' + (data.authorized_count || 0) + '）' +
+      (users.length > (data.authorized_count || 0) ? ' · 等待中 ' + (users.length - (data.authorized_count || 0)) : '');
   }
-  tick();
-  tokenCountdownTimer = setInterval(tick, 1000);
-}
-
-function bindTokenLifecycleButtons() {
-  var refreshBtn = document.getElementById('btn-refresh-token');
-  if (refreshBtn) { refreshBtn.onclick = runRefreshToken; }
-  var revokeBtn = document.getElementById('btn-revoke-token');
-  if (revokeBtn) { revokeBtn.onclick = runRevokeToken; }
-}
-
-function runRefreshToken() {
-  var btn = document.getElementById('btn-refresh-token');
-  var box = document.getElementById('token-op-result');
-  if (!btn || !box) return;
-  btn.disabled = true; btn.textContent = '刷新中...';
-  fetchAPI('/api/live/refresh-token', { method: 'POST' }).then(function(data) {
-    box.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '刷新完成') + '</div>';
-    // 刷新后重新拉取最新结果，更新面板里的 token 和倒计时
-    fetchAPI('/api/live/result').then(function(r) {
-      if (r.status === 'success') { renderLiveSuccess(r); }
-    });
-  }).catch(function(e) {
-    box.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
-      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
-    btn.disabled = false; btn.textContent = '🔄 用 refresh_token 换新令牌';
+  if (!users.length) {
+    listEl.innerHTML = '<div class=\"empty-users\">还没有任何用户授权。点上面的「➕ 添加一个用户授权」，' +
+      '走一遍 GitLab 登录同意，就会在这里出现第一个用户。想体会「多用户」就多加几个（可用不同 GitLab 账号）。</div>';
+    return;
+  }
+  var html = '';
+  users.forEach(function(u, i) { html += renderUserCard(u, i + 1); });
+  listEl.innerHTML = html;
+  bindUserCardButtons();
+  // 列表重建后，把之前展开的用户详情重新加载回来
+  Object.keys(expandedSessions).forEach(function(sid) {
+    if (expandedSessions[sid]) loadUserDetail(sid);
   });
 }
 
-function runRevokeToken() {
-  var btn = document.getElementById('btn-revoke-token');
-  var box = document.getElementById('token-op-result');
-  if (!btn || !box) return;
-  btn.disabled = true; btn.textContent = '撤销中...';
-  fetchAPI('/api/live/revoke-token', { method: 'POST' }).then(function(data) {
-    box.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '撤销完成') + '</div>';
-    fetchAPI('/api/live/result').then(function(r) {
-      if (r.status === 'success') { renderLiveSuccess(r); }
-    });
-  }).catch(function(e) {
-    box.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
-      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
-    btn.disabled = false; btn.textContent = '🚫 撤销当前令牌';
+function renderUserCard(u, idx) {
+  var sid = u.session_id;
+  if (u.status !== 'success') {
+    var label = u.status === 'error' ? ('❌ 授权失败：' + escapeHtml(u.error || '')) : '⏳ 等待该用户在 GitLab 完成登录同意...';
+    return '<div class=\"user-card pending\" data-sid=\"' + sid + '\">' +
+      '<div class=\"user-card-head\"><span class=\"user-avatar\">👤</span>' +
+      '<span class=\"user-name\">用户 #' + idx + '</span>' +
+      '<span class=\"user-status waiting\">' + label + '</span>' +
+      '<button class=\"btn btn-secondary btn-sm js-forget\" data-sid=\"' + sid + '\">移除</button></div></div>';
+  }
+  var revokedCls = u.revoked ? ' revoked' : '';
+  var html = '<div class=\"user-card' + revokedCls + '\" data-sid=\"' + sid + '\">';
+  html += '<div class=\"user-card-head\">' +
+    '<span class=\"user-avatar\">👤</span>' +
+    '<span class=\"user-name\">' + escapeHtml(u.name || u.username || ('用户 #' + idx)) + '</span>' +
+    (u.username ? '<span class=\"user-login\">@' + escapeHtml(u.username) + '</span>' : '') +
+    (u.revoked ? '<span class=\"user-status revoked-tag\">已撤销</span>' : '<span class=\"user-status ok\">已授权</span>');
+  html += '</div>';
+  // 该用户独有的令牌信息
+  html += '<div class=\"token-grid\">';
+  html += tokenField('access_token（脱敏）', u.token_masked || '—');
+  html += tokenField('refresh_token（脱敏）', u.refresh_token_masked || '（无）');
+  html += tokenField('scope', u.scope || '—');
+  html += '<div class=\"token-field\"><span class=\"token-label\">距离过期</span>' +
+    '<span class=\"token-value js-countdown\" data-obtained=\"' + (u.obtained_at || '') +
+    '\" data-expires=\"' + (u.expires_in || '') + '\">计算中...</span></div>';
+  html += tokenField('已静默刷新', String(u.refresh_count || 0) + ' 次');
+  html += tokenField('可见项目数', String(u.project_count || 0));
+  html += '</div>';
+  // 该用户独有的操作按钮（都带 session_id，互不影响）
+  html += '<div class=\"token-actions\">';
+  if (u.can_refresh) {
+    html += '<button class=\"btn btn-primary btn-sm js-refresh\" data-sid=\"' + sid + '\">🔄 换新令牌</button>';
+  }
+  if (u.can_revoke) {
+    html += '<button class=\"btn btn-danger btn-sm js-revoke\" data-sid=\"' + sid + '\">🚫 撤销此用户令牌</button>';
+  }
+  html += '<button class=\"btn btn-secondary btn-sm js-detail\" data-sid=\"' + sid + '\">' +
+    (expandedSessions[sid] ? '收起数据/演示' : '📂 展开数据/演示') + '</button>';
+  html += '<button class=\"btn btn-secondary btn-sm js-forget\" data-sid=\"' + sid + '\">移除</button>';
+  html += '</div>';
+  html += '<div class=\"user-op-result\" id=\"op-' + sid + '\"></div>';
+  html += '<div class=\"user-detail\" id=\"detail-' + sid + '\"></div>';
+  html += '</div>';
+  return html;
+}
+
+function bindUserCardButtons() {
+  document.querySelectorAll('.js-refresh').forEach(function(b) {
+    b.onclick = function() { runRefreshToken(b.dataset.sid); };
+  });
+  document.querySelectorAll('.js-revoke').forEach(function(b) {
+    b.onclick = function() { runRevokeToken(b.dataset.sid); };
+  });
+  document.querySelectorAll('.js-detail').forEach(function(b) {
+    b.onclick = function() { toggleUserDetail(b.dataset.sid); };
+  });
+  document.querySelectorAll('.js-forget').forEach(function(b) {
+    b.onclick = function() { forgetUser(b.dataset.sid); };
   });
 }
 
-function runStarDemo() {
-  var btn = document.getElementById('btn-star-demo');
-  var resultBox = document.getElementById('write-demo-result');
-  if (!btn || !resultBox) return;
-  btn.disabled = true;
-  btn.textContent = '执行中...';
+function postWithSession(url, sid) {
+  return fetchAPI(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sid })
+  });
+}
+
+function runRefreshToken(sid) {
+  var box = document.getElementById('op-' + sid);
+  if (box) box.innerHTML = '<div class=\"suggestion\">刷新中...</div>';
+  postWithSession('/api/live/refresh-token', sid).then(function(data) {
+    if (box) box.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '刷新完成') + '</div>';
+    refreshUserList();
+  }).catch(function(e) {
+    if (box) box.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+  });
+}
+
+function runRevokeToken(sid) {
+  var box = document.getElementById('op-' + sid);
+  if (box) box.innerHTML = '<div class=\"suggestion\">撤销中...</div>';
+  postWithSession('/api/live/revoke-token', sid).then(function(data) {
+    if (box) box.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '撤销完成') +
+      '<br><small>注意：其他用户的令牌完全不受影响，这就是「按用户精确吊销」。</small></div>';
+    refreshUserList();
+  }).catch(function(e) {
+    if (box) box.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+  });
+}
+
+function forgetUser(sid) {
+  expandedSessions[sid] = false;
+  postWithSession('/api/live/forget-user', sid).then(function() { refreshUserList(); });
+}
+
+function toggleUserDetail(sid) {
+  expandedSessions[sid] = !expandedSessions[sid];
+  var box = document.getElementById('detail-' + sid);
+  if (!expandedSessions[sid]) {
+    if (box) box.innerHTML = '';
+    var b = document.querySelector('.js-detail[data-sid=\"' + sid + '\"]');
+    if (b) b.textContent = '📂 展开数据/演示';
+    return;
+  }
+  var btn = document.querySelector('.js-detail[data-sid=\"' + sid + '\"]');
+  if (btn) btn.textContent = '收起数据/演示';
+  loadUserDetail(sid);
+}
+
+// --- 加载单个用户的完整数据 + 写操作演示按钮 ---
+function loadUserDetail(sid) {
+  var box = document.getElementById('detail-' + sid);
+  if (!box) return;
+  if (!box.innerHTML) box.innerHTML = '<div class=\"loading\">加载该用户可见的数据...</div>';
+  fetchAPI('/api/live/user?session_id=' + encodeURIComponent(sid)).then(function(data) {
+    if (data.status !== 'success') { box.innerHTML = '<div class=\"suggestion\">该用户会话不可用。</div>'; return; }
+    var html = '';
+    if (data.user) {
+      html += '<h4>该用户身份（用它自己的令牌调 /api/v4/user 得到）</h4>' +
+        '<table><tr><th>ID</th><th>用户名</th><th>名称</th><th>邮箱</th></tr>' +
+        '<tr><td>' + escapeHtml(data.user.id || '') + '</td><td>' + escapeHtml(data.user.username || '') +
+        '</td><td>' + escapeHtml(data.user.name || '') + '</td><td>' +
+        escapeHtml(data.user.email || data.user.public_email || '') + '</td></tr></table>';
+    }
+    if (data.projects && data.projects.length) {
+      html += '<h4>该用户有权限的项目（' + (data.project_count || data.projects.length) + '）</h4>' +
+        '<table><tr><th>ID</th><th>项目路径</th></tr>';
+      data.projects.slice(0, 20).forEach(function(p) {
+        html += '<tr><td>' + p.id + '</td><td>' + escapeHtml(p.path_with_namespace || p.name) + '</td></tr>';
+      });
+      html += '</table><p class=\"suggestion\">换一个用户看，这份项目列表通常就不一样——每个令牌只能看到各自有权限的数据。</p>';
+    }
+    if (data.commits && data.commits.length) {
+      html += '<h4>最近 Commits</h4><table><tr><th>SHA</th><th>标题</th><th>作者</th></tr>';
+      data.commits.forEach(function(c) {
+        html += '<tr><td><code>' + escapeHtml(c.short_id || c.id || '') + '</code></td><td>' +
+          escapeHtml(c.title || '') + '</td><td>' + escapeHtml(c.author_name || '') + '</td></tr>';
+      });
+      html += '</table>';
+    }
+    // 写操作演示（都用这个用户的令牌）
+    var pid = (data.projects && data.projects.length) ? data.projects[0].id : '';
+    html += '<div class=\"demo-actions\">';
+    if (data.write_demo_available && pid) {
+      html += '<button class=\"btn btn-warning btn-sm js-star\" data-sid=\"' + sid + '\" data-pid=\"' + pid + '\">星标→取消星标</button>';
+    }
+    if (data.branch_demo_available && pid) {
+      html += '<button class=\"btn btn-warning btn-sm js-branch\" data-sid=\"' + sid + '\" data-pid=\"' + pid + '\">建临时分支→删除</button>';
+    }
+    if (data.full_demo_available) {
+      html += '<button class=\"btn btn-warning btn-sm js-full\" data-sid=\"' + sid + '\">综合 CRUD 演示</button>';
+    }
+    html += '</div><div class=\"demo-result\" id=\"demo-' + sid + '\"></div>';
+    box.innerHTML = html;
+    bindDetailDemoButtons(sid);
+  }).catch(function(e) {
+    box.innerHTML = '<div class=\"error-box\">加载失败：' + escapeHtml(e.error || String(e)) + '</div>';
+  });
+}
+
+function bindDetailDemoButtons(sid) {
+  var star = document.querySelector('.js-star[data-sid=\"' + sid + '\"]');
+  if (star) star.onclick = function() { runStarDemo(sid, star.dataset.pid); };
+  var branch = document.querySelector('.js-branch[data-sid=\"' + sid + '\"]');
+  if (branch) branch.onclick = function() { runBranchDemo(sid, branch.dataset.pid); };
+  var full = document.querySelector('.js-full[data-sid=\"' + sid + '\"]');
+  if (full) full.onclick = function() { runFullDemo(sid); };
+}
+
+function runStarDemo(sid, pid) {
+  var box = document.getElementById('demo-' + sid);
+  if (box) box.innerHTML = '<div class=\"suggestion\">执行中...</div>';
   fetchAPI('/api/live/star-demo', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project_id: btn.dataset.projectId })
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sid, project_id: pid })
   }).then(function(data) {
-    resultBox.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '写操作演示完成') + '</div>';
+    if (box) box.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '写操作演示完成') + '</div>';
   }).catch(function(e) {
-    resultBox.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+    if (box) box.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
       (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
-  }).finally(function() {
-    btn.disabled = false;
-    btn.textContent = '再次执行写操作演示';
   });
 }
 
-function runBranchDemo() {
-  var btn = document.getElementById('btn-branch-demo');
-  var resultBox = document.getElementById('branch-demo-result');
-  if (!btn || !resultBox) return;
-  btn.disabled = true;
-  btn.textContent = '执行中...';
+function runBranchDemo(sid, pid) {
+  var box = document.getElementById('demo-' + sid);
+  if (box) box.innerHTML = '<div class=\"suggestion\">执行中...</div>';
   fetchAPI('/api/live/branch-demo', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project_id: btn.dataset.projectId })
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sid, project_id: pid })
   }).then(function(data) {
-    resultBox.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '分支操作演示完成') + '</div>';
+    if (box) box.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '分支操作演示完成') + '</div>';
   }).catch(function(e) {
-    resultBox.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+    if (box) box.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
       (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
-  }).finally(function() {
-    btn.disabled = false;
-    btn.textContent = '再次创建临时分支并删除';
   });
 }
 
@@ -927,13 +1005,13 @@ function renderResourceSummary(resources) {
   return html;
 }
 
-function renderFullDemoResult(data) {
+function renderFullDemoResult(sid, data) {
   var html = '<div class="sim-summary">' + escapeHtml(data.summary || '综合演示已执行') + '</div>';
   html += renderOperationTable('创建步骤', data.operations || []);
   html += renderOperationTable('删除步骤', data.cleanup || []);
   html += renderResourceSummary(data.resources || {});
   if (data.cleanup_available) {
-    html += '<div style="margin-top:0.75rem"><button class="btn btn-warning" id="btn-full-demo-cleanup">立即删除临时资源</button></div>';
+    html += '<div style="margin-top:0.75rem"><button class="btn btn-warning btn-sm js-full-cleanup" data-sid="' + sid + '">立即删除临时资源</button></div>';
   }
   if (data.suggestion) {
     html += '<div class="suggestion">' + escapeHtml(data.suggestion) + '</div>';
@@ -941,53 +1019,90 @@ function renderFullDemoResult(data) {
   return html;
 }
 
-function bindFullDemoCleanup() {
-  var cleanupBtn = document.getElementById('btn-full-demo-cleanup');
-  if (cleanupBtn) { cleanupBtn.onclick = runFullDemoCleanup; }
+function bindFullDemoCleanup(sid) {
+  var cleanupBtn = document.querySelector('.js-full-cleanup[data-sid=\"' + sid + '\"]');
+  if (cleanupBtn) cleanupBtn.onclick = function() { runFullDemoCleanup(sid); };
 }
 
-function runFullDemo() {
-  var btn = document.getElementById('btn-full-demo');
-  var resultBox = document.getElementById('full-demo-result');
-  if (!btn || !resultBox) return;
-  btn.disabled = true;
-  btn.textContent = '执行中...';
-  resultBox.innerHTML = '<div class="suggestion">正在创建临时群组、项目、分支、文件、Issue、Tag、MR，创建后由你手动点击删除...</div>';
-  fetchAPI('/api/live/full-demo', { method: 'POST' }).then(function(data) {
-    resultBox.innerHTML = renderFullDemoResult(data);
-    bindFullDemoCleanup();
+function runFullDemo(sid) {
+  var box = document.getElementById('demo-' + sid);
+  if (!box) return;
+  box.innerHTML = '<div class="suggestion">正在用该用户的令牌创建临时群组、项目、分支、文件、Issue、Tag、MR...</div>';
+  fetchAPI('/api/live/full-demo', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sid })
+  }).then(function(data) {
+    box.innerHTML = renderFullDemoResult(sid, data);
+    bindFullDemoCleanup(sid);
   }).catch(function(e) {
     if (e && (e.operations || e.cleanup)) {
-      resultBox.innerHTML = renderFullDemoResult(e);
-      bindFullDemoCleanup();
+      box.innerHTML = renderFullDemoResult(sid, e);
+      bindFullDemoCleanup(sid);
     } else {
-      resultBox.innerHTML = '<div class="error-box">' + escapeHtml(e.error || String(e)) +
-        (e.suggestion ? '<div class="suggestion">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
-    }
-  }).finally(function() {
-    btn.disabled = false;
-    btn.textContent = '创建临时资源';
-  });
-}
-
-function runFullDemoCleanup() {
-  var btn = document.getElementById('btn-full-demo-cleanup');
-  var resultBox = document.getElementById('full-demo-result');
-  if (!btn || !resultBox) return;
-  btn.disabled = true;
-  btn.textContent = '删除中...';
-  fetchAPI('/api/live/full-demo-cleanup', { method: 'POST' }).then(function(data) {
-    resultBox.innerHTML = renderFullDemoResult(data);
-    bindFullDemoCleanup();
-  }).catch(function(e) {
-    if (e && (e.operations || e.cleanup)) {
-      resultBox.innerHTML = renderFullDemoResult(e);
-      bindFullDemoCleanup();
-    } else {
-      resultBox.innerHTML = '<div class="error-box">' + escapeHtml(e.error || String(e)) +
+      box.innerHTML = '<div class="error-box">' + escapeHtml(e.error || String(e)) +
         (e.suggestion ? '<div class="suggestion">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
     }
   });
+}
+
+function runFullDemoCleanup(sid) {
+  var box = document.getElementById('demo-' + sid);
+  if (!box) return;
+  box.innerHTML = '<div class="suggestion">删除中...</div>';
+  fetchAPI('/api/live/full-demo-cleanup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sid })
+  }).then(function(data) {
+    box.innerHTML = renderFullDemoResult(sid, data);
+    bindFullDemoCleanup(sid);
+  }).catch(function(e) {
+    if (e && (e.operations || e.cleanup)) {
+      box.innerHTML = renderFullDemoResult(sid, e);
+      bindFullDemoCleanup(sid);
+    } else {
+      box.innerHTML = '<div class="error-box">' + escapeHtml(e.error || String(e)) +
+        (e.suggestion ? '<div class="suggestion">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+    }
+  });
+}
+
+// --- 统一的令牌过期倒计时：同时更新页面上所有用户卡片 ---
+function startLiveCountdown() {
+  if (liveCountdownTimer) clearInterval(liveCountdownTimer);
+  function tick() {
+    if (getRoute() !== 'live') { clearInterval(liveCountdownTimer); liveCountdownTimer = null; return; }
+    document.querySelectorAll('.js-countdown').forEach(function(el) {
+      var obtained = parseFloat(el.dataset.obtained);
+      var expires = parseFloat(el.dataset.expires);
+      if (!obtained || !expires) { el.textContent = '—'; return; }
+      var left = Math.floor(obtained + expires - (Date.now() / 1000));
+      if (left <= 0) {
+        el.textContent = '已过期（可点「换新令牌」续期）';
+        el.classList.add('token-expired');
+      } else {
+        var m = Math.floor(left / 60), s = left % 60;
+        el.textContent = m + ' 分 ' + s + ' 秒后过期';
+        el.classList.remove('token-expired');
+      }
+    });
+  }
+  tick();
+  liveCountdownTimer = setInterval(tick, 1000);
+}
+
+function renderTokenVsOauthCompare() {
+  return '<div class=\"compare-wrap\">' +
+    '<h4 class=\"token-panel-title\">🆚 直接配 Token vs OAuth2 授权（尤其在「很多用户」时）</h4>' +
+    '<table class=\"compare-table\">' +
+    '<tr><th>对比项</th><th>直接配 Token（PAT）</th><th>OAuth2 授权码</th></tr>' +
+    '<tr><td>100 个用户怎么接入</td><td>每人手动生成 PAT 再复制发给平台，混乱易错</td><td>每人点一下「同意授权」即可</td></tr>' +
+    '<tr><td>应用要建几个</td><td>不涉及应用，就是一堆散落的密钥</td><td>只注册 1 个应用，全体用户共用它的身份</td></tr>' +
+    '<tr><td>令牌归属</td><td>分不清哪串是谁的</td><td>每个用户一张独立令牌，清清楚楚</td></tr>' +
+    '<tr><td>是否会过期</td><td>通常长期有效</td><td>短时效，到点自动失效</td></tr>' +
+    '<tr><td>过期后怎么办</td><td>人工再去后台重新生成</td><td>后台用 refresh_token 自动续期，用户无感</td></tr>' +
+    '<tr><td>撤销某一个人</td><td>要找到他那串 PAT 手动删</td><td>调 /oauth/revoke 单独吊销，不影响别人</td></tr>' +
+    '<tr><td>用户碰不碰到令牌</td><td>要亲手复制密钥</td><td>全程不接触，令牌只在后台流转</td></tr>' +
+    '</table></div>';
 }
 
 // --- 工具函数 ---
