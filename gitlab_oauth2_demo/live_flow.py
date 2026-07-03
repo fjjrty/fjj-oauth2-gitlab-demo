@@ -263,6 +263,7 @@ class LiveSession:
         self.commits = []
         self.full_demo_resources = None
         self._access_token = None
+        self._used_authorization_code = None
 
     def get_authorize_url(self) -> str:
         """拼接 GitLab OAuth2 授权 URL。"""
@@ -284,6 +285,15 @@ class LiveSession:
             self.suggestion = "请重新发起授权流程"
             return self.get_result()
 
+        if not code:
+            self.status = "error"
+            self.error = "GitLab 回调中没有 code"
+            self.suggestion = "请重新发起授权流程"
+            return self.get_result()
+
+        if self._access_token and self._used_authorization_code == code:
+            return self.get_result()
+
         # 用 code 换 token
         try:
             token_resp = self._exchange_token(code)
@@ -291,7 +301,7 @@ class LiveSession:
             self.status = "error"
             body = e.read().decode("utf-8", "ignore")[:200]
             self.error = f"换取 token 失败：HTTP {e.code} - {body}"
-            self.suggestion = "请检查 client_id/client_secret 是否正确，redirect_uri 是否与 GitLab 注册时一致"
+            self.suggestion = f"请检查 client_id/client_secret 是否正确，GitLab 应用里的 Redirect URI 是否精确等于 {config.REDIRECT_URI}"
             return self.get_result()
         except Exception as e:
             self.status = "error"
@@ -307,6 +317,7 @@ class LiveSession:
             return self.get_result()
 
         self._access_token = access_token
+        self._used_authorization_code = code
         # 脱敏 token
         if len(access_token) > 6:
             self.token_masked = access_token[:3] + "****" + access_token[-2:]

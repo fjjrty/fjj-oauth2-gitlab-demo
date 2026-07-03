@@ -290,8 +290,12 @@ def handle_callback(handler) -> None:
                     "<p>请关闭此页面，回到控制台查看详情。</p></body></html>")
 
     body = html.encode("utf-8")
-    handler.send_response(200)
-    handler.send_header("Content-Type", "text/html; charset=utf-8")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    try:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/html; charset=utf-8")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+    except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+        # 浏览器在 OAuth 回调页快速关闭或重试时会断开连接，服务端状态已经处理完毕。
+        return
