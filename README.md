@@ -24,13 +24,25 @@ gitlab_oauth2_demo/
 
 ## 快速启动
 
-仓库根目录提供了 `start.sh`，等价于 `python -m gitlab_oauth2_demo`，参数原样转发：
+仓库根目录提供了启动脚本，等价于 `python -m gitlab_oauth2_demo`，参数原样转发：
+
+**macOS / Linux（`start.sh`）：**
 
 ```bash
 ./start.sh                # 启动 Web 控制台（默认端口 5173）
 ./start.sh --port 8080    # 指定端口启动 Web 控制台
 ./start.sh learn          # 等价于 python -m gitlab_oauth2_demo learn
 ```
+
+**Windows（`start.bat`）：**
+
+```powershell
+.\start.bat                # 启动 Web 控制台（默认端口 5173）
+.\start.bat --port 8080    # 指定端口启动 Web 控制台
+.\start.bat learn          # 等价于 python -m gitlab_oauth2_demo learn
+```
+
+> Windows 上 PowerShell/CMD 无法直接执行 `.sh` 脚本（缺少 shebang 解析），必须使用 `start.bat`，或在 Git Bash / WSL 中运行 `start.sh`。
 
 ## 三种模式
 
