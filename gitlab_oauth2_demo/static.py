@@ -1,0 +1,540 @@
+"""
+static.py —— 内嵌前端静态资源（HTML/CSS/JS）
+
+所有前端代码以 Python 字符串常量存放在此模块中，
+由 web_server.py 的 HTTP Handler 直接返回给浏览器。
+这样做是为了满足 FR-006「纯标准库、零外部依赖」的约束——
+不需要额外的静态文件目录，打包即可用。
+"""
+
+INDEX_HTML = """\
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GitLab × OAuth2 教学控制台</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav class="navbar">
+  <div class="nav-brand">GitLab × OAuth2 教学</div>
+  <div class="nav-tabs">
+    <a href="#/home" class="nav-tab" data-tab="home">首页</a>
+    <a href="#/learn" class="nav-tab" data-tab="learn">Learn</a>
+    <a href="#/simulate" class="nav-tab" data-tab="simulate">Simulate</a>
+    <a href="#/live" class="nav-tab" data-tab="live">Live</a>
+  </div>
+</nav>
+<main id="app" class="container"></main>
+<script src="/static/app.js"></script>
+</body>
+</html>
+"""
+
+STYLE_CSS = """\
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  background: #f0f2f5; color: #333; line-height: 1.6;
+}
+
+/* 导航栏 */
+.navbar {
+  background: #1a1a2e; color: #fff; padding: 0 1.5rem;
+  display: flex; align-items: center; height: 56px;
+  position: sticky; top: 0; z-index: 100;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+}
+.nav-brand { font-size: 1.1rem; font-weight: 600; margin-right: 2rem; white-space: nowrap; }
+.nav-tabs { display: flex; gap: 0.25rem; }
+.nav-tab {
+  color: rgba(255,255,255,0.7); text-decoration: none; padding: 0.5rem 1rem;
+  border-radius: 6px; transition: all 0.2s; font-size: 0.9rem;
+}
+.nav-tab:hover { background: rgba(255,255,255,0.1); color: #fff; }
+.nav-tab.active { background: rgba(255,255,255,0.2); color: #fff; font-weight: 600; }
+
+/* 主容器 */
+.container { max-width: 960px; margin: 0 auto; padding: 2rem 1.5rem; }
+
+/* 首页卡片 */
+.home-title { text-align: center; margin-bottom: 0.5rem; font-size: 1.5rem; }
+.home-subtitle { text-align: center; color: #666; margin-bottom: 2rem; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.5rem; }
+.card {
+  background: #fff; border-radius: 12px; padding: 1.5rem;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.08); transition: transform 0.2s, box-shadow 0.2s;
+  cursor: pointer; border: 2px solid transparent;
+}
+.card:hover { transform: translateY(-4px); box-shadow: 0 8px 24px rgba(0,0,0,0.12); }
+.card.card-learn { border-color: #4caf50; }
+.card.card-simulate { border-color: #2196f3; }
+.card.card-live { border-color: #ff9800; }
+.card-badge {
+  display: inline-block; font-size: 0.75rem; padding: 2px 8px;
+  border-radius: 10px; color: #fff; margin-bottom: 0.75rem;
+}
+.card-learn .card-badge { background: #4caf50; }
+.card-simulate .card-badge { background: #2196f3; }
+.card-live .card-badge { background: #ff9800; }
+.card h3 { margin-bottom: 0.5rem; font-size: 1.1rem; }
+.card p { color: #666; font-size: 0.9rem; }
+
+/* Learn 模式 */
+.learn-section { margin-bottom: 1rem; }
+.learn-section details {
+  background: #fff; border-radius: 8px; overflow: hidden;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+}
+.learn-section summary {
+  padding: 1rem 1.5rem; cursor: pointer; font-weight: 600;
+  list-style: none; display: flex; align-items: center; gap: 0.5rem;
+}
+.learn-section summary::before { content: "▶"; font-size: 0.7rem; transition: transform 0.2s; }
+.learn-section details[open] summary::before { transform: rotate(90deg); }
+.learn-section .section-content {
+  padding: 0 1.5rem 1.5rem; white-space: pre-wrap; font-size: 0.9rem;
+  line-height: 1.8; color: #444; border-top: 1px solid #eee;
+}
+
+/* Simulate 模式 */
+.sim-controls { display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap; }
+.btn {
+  padding: 0.6rem 1.2rem; border: none; border-radius: 6px;
+  cursor: pointer; font-size: 0.9rem; font-weight: 500; transition: opacity 0.2s;
+}
+.btn:hover { opacity: 0.85; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { background: #2196f3; color: #fff; }
+.btn-secondary { background: #607d8b; color: #fff; }
+.btn-success { background: #4caf50; color: #fff; }
+.btn-warning { background: #ff9800; color: #fff; }
+
+.step-card {
+  background: #fff; border-radius: 8px; padding: 1.25rem;
+  margin-bottom: 1rem; box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+  border-left: 4px solid #2196f3; animation: fadeIn 0.3s ease;
+}
+@keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.step-card .step-header { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+.step-card .step-num { background: #2196f3; color: #fff; width: 28px; height: 28px;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; font-weight: 600; }
+.step-card .step-actor { font-size: 0.8rem; background: #e3f2fd; color: #1565c0; padding: 2px 8px; border-radius: 4px; }
+.step-card .step-title { font-weight: 600; }
+.step-card pre {
+  background: #1e1e1e; color: #d4d4d4; padding: 1rem; border-radius: 6px;
+  overflow-x: auto; font-size: 0.82rem; margin: 0.5rem 0; line-height: 1.5;
+}
+.step-card .explanation { background: #f5f5f5; padding: 0.75rem 1rem; border-radius: 6px;
+  font-size: 0.85rem; color: #555; margin-top: 0.5rem; }
+
+.sim-summary {
+  background: #e8f5e9; border: 1px solid #a5d6a7; border-radius: 8px;
+  padding: 1.25rem; margin-top: 1rem; white-space: pre-wrap; font-size: 0.9rem;
+}
+
+/* Live 模式 */
+.live-form { background: #fff; border-radius: 8px; padding: 1.5rem; box-shadow: 0 1px 4px rgba(0,0,0,0.06); }
+.form-group { margin-bottom: 1rem; }
+.form-group label { display: block; font-weight: 500; margin-bottom: 0.25rem; font-size: 0.9rem; }
+.form-group input {
+  width: 100%; padding: 0.5rem 0.75rem; border: 1px solid #ddd;
+  border-radius: 6px; font-size: 0.9rem;
+}
+.form-group input:focus { outline: none; border-color: #2196f3; box-shadow: 0 0 0 2px rgba(33,150,243,0.15); }
+.form-group small { color: #888; font-size: 0.8rem; }
+
+.live-status { padding: 1rem; border-radius: 8px; margin-bottom: 1rem; }
+.live-status.configured { background: #e8f5e9; border: 1px solid #a5d6a7; }
+.live-status.not-configured { background: #fff3e0; border: 1px solid #ffcc80; }
+
+.live-result { background: #fff; border-radius: 8px; padding: 1.5rem; box-shadow: 0 1px 4px rgba(0,0,0,0.06); }
+.live-result h3 { margin-bottom: 1rem; }
+.live-result table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.live-result th, .live-result td { text-align: left; padding: 0.5rem; border-bottom: 1px solid #eee; }
+.live-result th { background: #f5f5f5; font-weight: 600; }
+
+.error-box {
+  background: #ffebee; border: 1px solid #ef9a9a; border-radius: 8px;
+  padding: 1rem; color: #c62828; margin-top: 1rem;
+}
+.error-box .suggestion { color: #555; margin-top: 0.5rem; font-size: 0.85rem; }
+
+.loading { text-align: center; padding: 2rem; color: #888; }
+
+/* 响应式 */
+@media (max-width: 600px) {
+  .navbar { flex-direction: column; height: auto; padding: 0.75rem; }
+  .nav-tabs { margin-top: 0.5rem; }
+  .container { padding: 1rem; }
+}
+"""
+
+APP_JS = """\
+(function() {
+'use strict';
+
+const app = document.getElementById('app');
+
+// --- API 辅助 ---
+function fetchAPI(url, opts) {
+  return fetch(url, opts).then(function(r) {
+    if (!r.ok && r.headers.get('content-type')?.includes('json')) {
+      return r.json().then(function(d) { throw d; });
+    }
+    return r.json();
+  });
+}
+
+// --- 路由 ---
+function getRoute() {
+  var hash = location.hash || '#/home';
+  return hash.replace('#/', '') || 'home';
+}
+
+function navigate(route) {
+  location.hash = '#/' + route;
+}
+
+function updateNav() {
+  var route = getRoute();
+  document.querySelectorAll('.nav-tab').forEach(function(t) {
+    t.classList.toggle('active', t.dataset.tab === route);
+  });
+}
+
+// --- 首页视图 ---
+function renderHome() {
+  app.innerHTML =
+    '<h2 class=\"home-title\">GitLab × OAuth2 教学控制台</h2>' +
+    '<p class=\"home-subtitle\">推荐学习顺序：Learn → Simulate → Live</p>' +
+    '<div class=\"cards\">' +
+      '<div class=\"card card-learn\" onclick=\"location.hash=\\'#/learn\\'\">' +
+        '<span class=\"card-badge\">① 推荐先学</span>' +
+        '<h3>Learn — 概念讲解</h3>' +
+        '<p>纯文字讲清 OAuth2 核心概念与 GitLab 角色。离线，不联网。</p>' +
+      '</div>' +
+      '<div class=\"card card-simulate\" onclick=\"location.hash=\\'#/simulate\\'\">' +
+        '<span class=\"card-badge\">② 看流程</span>' +
+        '<h3>Simulate — 模拟流程</h3>' +
+        '<p>在内存里跑完整授权码流程，逐步看请求/响应。无需凭证。</p>' +
+      '</div>' +
+      '<div class=\"card card-live\" onclick=\"location.hash=\\'#/live\\'\">' +
+        '<span class=\"card-badge\">③ 实战</span>' +
+        '<h3>Live — 真实对接</h3>' +
+        '<p>连接真实 GitLab，走一遍完整 OAuth2 授权码流程。需配凭证。</p>' +
+      '</div>' +
+    '</div>';
+}
+
+// --- Learn 视图 ---
+function renderLearn() {
+  app.innerHTML = '<div class=\"loading\">加载概念讲解内容...</div>';
+  fetchAPI('/api/learn').then(function(data) {
+    if (!data.sections || data.sections.length === 0) {
+      app.innerHTML = '<p>暂无内容</p>';
+      return;
+    }
+    var html = '<h2 style=\"margin-bottom:1rem\">OAuth2 概念讲解</h2>';
+    data.sections.forEach(function(s, i) {
+      html += '<div class=\"learn-section\"><details' + (i === 0 ? ' open' : '') + '>' +
+        '<summary>' + escapeHtml(s.title) + '</summary>' +
+        '<div class=\"section-content\">' + escapeHtml(s.content) + '</div>' +
+        '</details></div>';
+    });
+    app.innerHTML = html;
+  }).catch(function(e) {
+    app.innerHTML = '<div class=\"error-box\">加载失败: ' + escapeHtml(e.error || String(e)) + '</div>';
+  });
+}
+
+// --- Simulate 视图 ---
+var simState = { sessionId: null, steps: [], running: false };
+
+function renderSimulate() {
+  simState = { sessionId: null, steps: [], running: false };
+  app.innerHTML =
+    '<h2 style=\"margin-bottom:1rem\">OAuth2 授权码流程 · 模拟</h2>' +
+    '<p style=\"margin-bottom:1rem;color:#666\">在内存中模拟完整流程，无需联网或凭证。</p>' +
+    '<div class=\"sim-controls\">' +
+      '<button class=\"btn btn-primary\" id=\"btn-step\">开始分步</button>' +
+      '<button class=\"btn btn-secondary\" id=\"btn-all\">一口气跑完</button>' +
+    '</div>' +
+    '<div id=\"sim-steps\"></div>' +
+    '<div id=\"sim-summary\"></div>';
+
+  document.getElementById('btn-step').onclick = startStepMode;
+  document.getElementById('btn-all').onclick = startAllMode;
+}
+
+function startStepMode() {
+  var btnStep = document.getElementById('btn-step');
+  var btnAll = document.getElementById('btn-all');
+  btnAll.disabled = true;
+  btnStep.textContent = '下一步';
+  btnStep.onclick = doNextStep;
+  document.getElementById('sim-steps').innerHTML = '';
+  document.getElementById('sim-summary').innerHTML = '';
+
+  fetchAPI('/api/simulate/start', { method: 'POST' }).then(function(data) {
+    simState.sessionId = data.session_id;
+    simState.steps = [];
+    doNextStep();
+  }).catch(function(e) {
+    app.innerHTML = '<div class=\"error-box\">启动失败: ' + escapeHtml(e.error || String(e)) + '</div>';
+  });
+}
+
+function doNextStep() {
+  var btnStep = document.getElementById('btn-step');
+  if (!simState.sessionId) return;
+  btnStep.disabled = true;
+  fetchAPI('/api/simulate/step', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: simState.sessionId })
+  }).then(function(data) {
+    simState.steps.push(data);
+    appendStepCard(data);
+    if (data.done) {
+      btnStep.textContent = '已完成';
+      if (data.summary) {
+        document.getElementById('sim-summary').innerHTML =
+          '<div class=\"sim-summary\"><strong>流程摘要</strong>\\n' + escapeHtml(data.summary) + '</div>';
+      }
+      addRestartBtn();
+    } else {
+      btnStep.disabled = false;
+    }
+  }).catch(function(e) {
+    btnStep.disabled = false;
+    appendError('步骤执行失败: ' + (e.error || String(e)));
+  });
+}
+
+function startAllMode() {
+  var btnStep = document.getElementById('btn-step');
+  var btnAll = document.getElementById('btn-all');
+  btnStep.disabled = true;
+  btnAll.disabled = true;
+  btnAll.textContent = '加载中...';
+  document.getElementById('sim-steps').innerHTML = '';
+  document.getElementById('sim-summary').innerHTML = '';
+
+  fetchAPI('/api/simulate/all', { method: 'POST' }).then(function(data) {
+    simState.sessionId = data.session_id;
+    simState.steps = data.steps || [];
+    var container = document.getElementById('sim-steps');
+    var idx = 0;
+    var timer = setInterval(function() {
+      if (idx >= simState.steps.length) {
+        clearInterval(timer);
+        if (data.summary) {
+          document.getElementById('sim-summary').innerHTML =
+            '<div class=\"sim-summary\"><strong>流程摘要</strong>\\n' + escapeHtml(data.summary) + '</div>';
+        }
+        addRestartBtn();
+        return;
+      }
+      appendStepCard(simState.steps[idx]);
+      idx++;
+    }, 600);
+  }).catch(function(e) {
+    btnAll.disabled = false;
+    btnAll.textContent = '一口气跑完';
+    btnStep.disabled = false;
+    appendError('执行失败: ' + (e.error || String(e)));
+  });
+}
+
+function appendStepCard(step) {
+  var container = document.getElementById('sim-steps');
+  var html = '<div class=\"step-card\"><div class=\"step-header\">' +
+    '<span class=\"step-num\">' + step.step + '</span>' +
+    '<span class=\"step-actor\">' + escapeHtml(step.actor) + '</span>' +
+    '<span class=\"step-title\">' + escapeHtml(step.title) + '</span></div>';
+  if (step.request) html += '<pre>' + escapeHtml(step.request) + '</pre>';
+  if (step.response) html += '<pre>' + escapeHtml(step.response) + '</pre>';
+  if (step.explanation) html += '<div class=\"explanation\">' + escapeHtml(step.explanation) + '</div>';
+  html += '</div>';
+  container.insertAdjacentHTML('beforeend', html);
+  // 滚动到最新步骤
+  container.lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function addRestartBtn() {
+  var controls = document.querySelector('.sim-controls');
+  if (controls && !document.getElementById('btn-restart')) {
+    controls.insertAdjacentHTML('beforeend',
+      '<button class=\"btn btn-success\" id=\"btn-restart\">重新开始</button>');
+    document.getElementById('btn-restart').onclick = renderSimulate;
+  }
+}
+
+function appendError(msg) {
+  var container = document.getElementById('sim-steps');
+  container.insertAdjacentHTML('beforeend', '<div class=\"error-box\">' + escapeHtml(msg) + '</div>');
+}
+
+// --- Live 视图 ---
+var livePolling = null;
+
+function renderLive() {
+  if (livePolling) { clearInterval(livePolling); livePolling = null; }
+  app.innerHTML = '<div class=\"loading\">检查凭证配置...</div>';
+  fetchAPI('/api/live/status').then(function(data) {
+    if (data.configured) {
+      renderLiveReady(data);
+    } else {
+      renderLiveForm(data);
+    }
+  }).catch(function(e) {
+    app.innerHTML = '<div class=\"error-box\">检查状态失败: ' + escapeHtml(e.error || String(e)) + '</div>';
+  });
+}
+
+function renderLiveForm(statusData) {
+  app.innerHTML =
+    '<h2 style=\"margin-bottom:1rem\">Live — 连接真实 GitLab</h2>' +
+    '<div class=\"live-status not-configured\">' +
+      '<strong>⚠️ 尚未配置凭证</strong><p>请填写 GitLab OAuth 应用信息：</p></div>' +
+    '<div class=\"live-form\">' +
+      '<div class=\"form-group\"><label>GitLab 地址</label>' +
+        '<input id=\"f-url\" type=\"url\" placeholder=\"http://gitlab.example.com\" value=\"' +
+        escapeHtml(statusData.base_url || '') + '\"><small>末尾不带斜杠</small></div>' +
+      '<div class=\"form-group\"><label>Client ID (Application ID)</label>' +
+        '<input id=\"f-id\" type=\"text\" placeholder=\"你的 Application ID\"></div>' +
+      '<div class=\"form-group\"><label>Client Secret</label>' +
+        '<input id=\"f-secret\" type=\"password\" placeholder=\"对应的 Secret\"></div>' +
+      '<div class=\"form-group\"><label>Redirect URI</label>' +
+        '<input id=\"f-redirect\" type=\"url\" value=\"' +
+        escapeHtml(statusData.redirect_uri || 'http://localhost:5173/callback') + '\"></div>' +
+      '<div class=\"form-group\"><label>Scope</label>' +
+        '<input id=\"f-scope\" type=\"text\" value=\"read_api\"></div>' +
+      '<button class=\"btn btn-primary\" id=\"btn-save-config\">保存配置并继续</button>' +
+    '</div>';
+
+  document.getElementById('btn-save-config').onclick = function() {
+    var payload = {
+      base_url: document.getElementById('f-url').value.replace(/\\/$/, ''),
+      client_id: document.getElementById('f-id').value,
+      client_secret: document.getElementById('f-secret').value,
+      redirect_uri: document.getElementById('f-redirect').value,
+      scope: document.getElementById('f-scope').value
+    };
+    fetchAPI('/api/live/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function() { renderLive(); })
+    .catch(function(e) {
+      alert('保存失败: ' + (e.error || String(e)));
+    });
+  };
+}
+
+function renderLiveReady(statusData) {
+  app.innerHTML =
+    '<h2 style=\"margin-bottom:1rem\">Live — 连接真实 GitLab</h2>' +
+    '<div class=\"live-status configured\">' +
+      '<strong>✅ 凭证已配置</strong><pre style=\"margin-top:0.5rem;font-size:0.8rem\">' +
+      escapeHtml(statusData.config_summary || '') + '</pre></div>' +
+    '<div style=\"margin-top:1rem\">' +
+      '<button class=\"btn btn-warning\" id=\"btn-authorize\">开始 OAuth2 授权</button>' +
+      ' <button class=\"btn btn-secondary\" id=\"btn-reconfig\">重新配置</button>' +
+    '</div>' +
+    '<div id=\"live-result\"></div>';
+
+  document.getElementById('btn-authorize').onclick = doAuthorize;
+  document.getElementById('btn-reconfig').onclick = function() {
+    fetchAPI('/api/live/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reset: true })
+    }).then(function() { renderLive(); });
+  };
+}
+
+function doAuthorize() {
+  var btn = document.getElementById('btn-authorize');
+  btn.disabled = true; btn.textContent = '请求中...';
+  fetchAPI('/api/live/authorize', { method: 'POST' }).then(function(data) {
+    if (data.authorize_url) {
+      window.open(data.authorize_url, '_blank');
+      btn.textContent = '等待授权回调...';
+      document.getElementById('live-result').innerHTML =
+        '<p style=\"margin-top:1rem;color:#666\">已在新窗口打开 GitLab 授权页，请登录并同意授权。完成后此处将自动刷新结果。</p>';
+      startPolling();
+    }
+  }).catch(function(e) {
+    btn.disabled = false; btn.textContent = '开始 OAuth2 授权';
+    document.getElementById('live-result').innerHTML =
+      '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+  });
+}
+
+function startPolling() {
+  if (livePolling) clearInterval(livePolling);
+  livePolling = setInterval(function() {
+    fetchAPI('/api/live/result').then(function(data) {
+      if (data.status === 'waiting') return;
+      clearInterval(livePolling); livePolling = null;
+      if (data.status === 'success') {
+        renderLiveSuccess(data);
+      } else {
+        document.getElementById('live-result').innerHTML =
+          '<div class=\"error-box\">' + escapeHtml(data.error || '授权失败') +
+          (data.suggestion ? '<div class=\"suggestion\">' + escapeHtml(data.suggestion) + '</div>' : '') + '</div>';
+      }
+    });
+  }, 2000);
+}
+
+function renderLiveSuccess(data) {
+  var html = '<div class=\"live-result\"><h3>✅ 授权成功</h3>' +
+    '<p><strong>Access Token (脱敏):</strong> <code>' + escapeHtml(data.token_masked || '') + '</code></p>';
+  if (data.projects && data.projects.length) {
+    html += '<h4 style=\"margin:1rem 0 0.5rem\">项目列表</h4><table><tr><th>ID</th><th>项目路径</th></tr>';
+    data.projects.forEach(function(p) {
+      html += '<tr><td>' + p.id + '</td><td>' + escapeHtml(p.path_with_namespace || p.name) + '</td></tr>';
+    });
+    html += '</table>';
+  }
+  if (data.commits && data.commits.length) {
+    html += '<h4 style=\"margin:1rem 0 0.5rem\">最近 Commits</h4><table><tr><th>SHA</th><th>标题</th><th>作者</th></tr>';
+    data.commits.forEach(function(c) {
+      html += '<tr><td><code>' + escapeHtml(c.short_id || c.id || '') + '</code></td>' +
+        '<td>' + escapeHtml(c.title || '') + '</td><td>' + escapeHtml(c.author_name || '') + '</td></tr>';
+    });
+    html += '</table>';
+  }
+  html += '</div>';
+  document.getElementById('live-result').innerHTML = html;
+  var btn = document.getElementById('btn-authorize');
+  if (btn) { btn.disabled = false; btn.textContent = '重新授权'; }
+}
+
+// --- 工具函数 ---
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// --- 路由调度 ---
+function render() {
+  updateNav();
+  var route = getRoute();
+  switch(route) {
+    case 'learn': renderLearn(); break;
+    case 'simulate': renderSimulate(); break;
+    case 'live': renderLive(); break;
+    default: renderHome();
+  }
+}
+
+window.addEventListener('hashchange', render);
+render();
+})();
+"""

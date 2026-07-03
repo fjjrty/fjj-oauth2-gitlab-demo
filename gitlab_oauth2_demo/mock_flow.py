@@ -331,3 +331,239 @@ def run(interactive: bool = True) -> None:
     print("  模拟结束。你已经看到 code→token→data 的完整链路。")
     print("  想连真实 GitLab？运行： python -m gitlab_oauth2_demo live")
     print("=" * 72)
+
+
+# ---------------------------------------------------------------------------
+# Web API 用：SimulationSession 类支持分步调用
+# ---------------------------------------------------------------------------
+
+class SimulationSession:
+    """模拟流程会话，支持分步执行和一次性全量执行。
+
+    每个会话维护独立的 FakeGitLab + FakeClient 状态，
+    通过 next_step() 逐步驱动流程，返回结构化数据。
+    """
+
+    def __init__(self):
+        self.gitlab = FakeGitLab()
+        self.client = FakeClient(self.gitlab)
+        self._current = 0
+        self._steps = []
+        self._done = False
+        self._summary = ""
+        self._prepare_steps()
+
+    @property
+    def total_steps(self) -> int:
+        return len(self._step_defs)
+
+    def _prepare_steps(self):
+        """预定义步骤元数据（实际执行在 next_step 中）。"""
+        self._step_defs = [
+            {"actor": "第三方平台(Client)", "title": "拼出授权 URL，把用户重定向到 GitLab 登录页"},
+            {"actor": "用户(Resource Owner)", "title": "在 GitLab 页面登录并点同意授权"},
+            {"actor": "GitLab(授权服务器)", "title": "签发一次性授权码 code，重定向回第三方平台"},
+            {"actor": "第三方平台(Client)", "title": "校验 state 防伪，取出 code"},
+            {"actor": "第三方平台(Client) 后台", "title": "用 code + client_secret 换 access_token"},
+            {"actor": "第三方平台(Client)", "title": "带 access_token 调 GitLab API 取数据"},
+            {"actor": "反面演示", "title": "伪造 token 被资源服务器拒绝"},
+        ]
+        # 运行时状态
+        self._authorize_url = None
+        self._authorize_params = None
+        self._authz_result = None
+        self._issued_code = None
+        self._callback_params = None
+        self._token_resp = None
+
+    def next_step(self) -> dict:
+        """执行并返回下一步数据。"""
+        if self._done:
+            return {"step": self._current, "done": True, "summary": self._summary,
+                    "actor": "", "title": "已完成", "request": "", "response": "", "explanation": ""}
+
+        self._current += 1
+        step_num = self._current
+        result = self._execute_step(step_num)
+        result["step"] = step_num
+        result["done"] = (step_num >= self.total_steps)
+
+        if result["done"]:
+            self._done = True
+            self._summary = self._build_summary()
+            result["summary"] = self._summary
+
+        self._steps.append(result)
+        return result
+
+    def run_all(self) -> dict:
+        """执行全部步骤，返回所有数据。"""
+        steps = []
+        while not self._done:
+            steps.append(self.next_step())
+        return {"steps": steps, "summary": self._summary}
+
+    def _execute_step(self, step_num: int) -> dict:
+        """根据步骤号执行对应逻辑。"""
+        meta = self._step_defs[step_num - 1]
+        actor = meta["actor"]
+        title = meta["title"]
+
+        if step_num == 1:
+            return self._step1(actor, title)
+        elif step_num == 2:
+            return self._step2(actor, title)
+        elif step_num == 3:
+            return self._step3(actor, title)
+        elif step_num == 4:
+            return self._step4(actor, title)
+        elif step_num == 5:
+            return self._step5(actor, title)
+        elif step_num == 6:
+            return self._step6(actor, title)
+        elif step_num == 7:
+            return self._step7(actor, title)
+        return {"actor": actor, "title": title, "request": "", "response": "", "explanation": ""}
+
+    def _step1(self, actor, title):
+        """Client 生成授权 URL。"""
+        self._authorize_url = self.client.build_authorize_url()
+        self._authorize_params = dict(urllib.parse.parse_qsl(
+            self._authorize_url.split("?", 1)[1]))
+        return {
+            "actor": actor, "title": title,
+            "request": f"GET {self._authorize_url}",
+            "response": "(浏览器将用户重定向到 GitLab 登录页)",
+            "explanation": (
+                f"response_type=code 表示走授权码模式；\n"
+                f"state={self.client.state} 是随机防伪串，稍后要原样校验；\n"
+                f"scope=read_api 表示只申请只读 API 权限。"
+            ),
+        }
+
+    def _step2(self, actor, title):
+        """用户在 GitLab 登录并同意。"""
+        return {
+            "actor": actor, "title": title,
+            "request": "(用户在 GitLab 页面输入账号密码)",
+            "response": "GitLab 展示：\"某平台想以只读方式访问你的 API，是否同意？\" → 用户点【同意】",
+            "explanation": "用户此刻在 GitLab 自己的页面输密码 —— 第三方平台全程看不到密码。",
+        }
+
+    def _step3(self, actor, title):
+        """GitLab 签发 code 并重定向。"""
+        self._authz_result = self.gitlab.oauth_authorize(
+            self._authorize_params, user_approves=True)
+        self._issued_code = self._authz_result["_code"]
+        return {
+            "actor": actor, "title": title,
+            "request": "(GitLab 内部处理：校验 client_id，生成一次性 code)",
+            "response": f"HTTP 302 Found\nLocation: {self._authz_result['redirect_to']}",
+            "explanation": (
+                f"GitLab 生成了 code={self._issued_code}（一次性、约60秒过期）。\n"
+                f"它把 code 和原样的 state 拼在 redirect_uri 后面，让浏览器跳回第三方平台。"
+            ),
+        }
+
+    def _step4(self, actor, title):
+        """Client 校验 state，取出 code。"""
+        self._callback_params = dict(urllib.parse.parse_qsl(
+            self._authz_result["redirect_to"].split("?", 1)[1]))
+        state_ok = self._callback_params.get("state") == self.client.state
+        return {
+            "actor": actor, "title": title,
+            "request": f"GET {self.gitlab.registered_redirect_uri}?{urllib.parse.urlencode(self._callback_params)}",
+            "response": f"state 校验：{'✅ 通过' if state_ok else '❌ 不一致'}",
+            "explanation": (
+                f"state={self._callback_params.get('state')}，与发起时一致 → 确认是我方发起的请求。\n"
+                f"取出 code={self._callback_params.get('code')}，准备用它换 token。"
+            ),
+        }
+
+    def _step5(self, actor, title):
+        """Client 用 code+secret 换 token。"""
+        token_request = {
+            "grant_type": "authorization_code",
+            "code": self._callback_params["code"],
+            "client_id": self.client.client_id,
+            "client_secret": self.client.client_secret,
+            "redirect_uri": self.client.redirect_uri,
+        }
+        self._token_resp = self.gitlab.oauth_token(token_request)
+        self.client.access_token = self._token_resp.get("access_token")
+
+        req_str = ("POST http://<gitlab>/oauth/token\n"
+                   "Content-Type: application/x-www-form-urlencoded\n\n"
+                   + "\n".join(f"{k}={v}" for k, v in token_request.items()))
+        resp_str = f"HTTP {self._token_resp['status']}\n" + "\n".join(
+            f'"{k}": "{v}"' for k, v in self._token_resp.items() if k != "status")
+
+        return {
+            "actor": actor, "title": title,
+            "request": req_str,
+            "response": resp_str,
+            "explanation": (
+                "这一步在第三方平台的【后台服务器】完成，client_secret 从不出现在浏览器里。\n"
+                "GitLab 校验 secret+code 都对，才发 access_token。"
+            ),
+        }
+
+    def _step6(self, actor, title):
+        """Client 用 token 调 API。"""
+        proj_resp = self.gitlab.api_projects(self.client.access_token)
+        projects = proj_resp.get("data", [])
+
+        commit_resp = {}
+        if projects:
+            first_pid = projects[0]["id"]
+            commit_resp = self.gitlab.api_commits(self.client.access_token, first_pid)
+
+        req_str = (f"GET http://<gitlab>/api/v4/projects\n"
+                   f"Authorization: Bearer {self.client.access_token}")
+        resp_str = (f"HTTP {proj_resp['status']}\n"
+                    f"项目列表: {projects}\n")
+        if commit_resp:
+            resp_str += f"\nGET .../projects/{projects[0]['id']}/repository/commits\n"
+            resp_str += f"Commits: {commit_resp.get('data', [])}"
+
+        return {
+            "actor": actor, "title": title,
+            "request": req_str,
+            "response": resp_str,
+            "explanation": "GitLab 此刻扮演「资源服务器」：校验 token 有效 + scope 含 read_api，才返回数据。",
+        }
+
+    def _step7(self, actor, title):
+        """反面演示：伪造 token 被拒。"""
+        bad_resp = self.gitlab.api_projects("ACCESS-伪造的令牌")
+        return {
+            "actor": actor, "title": title,
+            "request": "GET http://<gitlab>/api/v4/projects\nAuthorization: Bearer ACCESS-伪造的令牌",
+            "response": f"HTTP {bad_resp['status']}  {bad_resp.get('error', '')}",
+            "explanation": "没有有效 token 就拿不到任何数据 —— 这正是 OAuth2 保护资源的方式。",
+        }
+
+    def _build_summary(self) -> str:
+        """构建流程摘要。"""
+        # 验证 code 一次性
+        token_request_again = {
+            "grant_type": "authorization_code",
+            "code": self._callback_params["code"],
+            "client_id": self.client.client_id,
+            "client_secret": self.client.client_secret,
+            "redirect_uri": self.client.redirect_uri,
+        }
+        reuse_resp = self.gitlab.oauth_token(token_request_again)
+        code_onetime = reuse_resp.get("error") == "invalid_grant"
+
+        return (
+            f"✅ state 校验：通过（防 CSRF 伪造回调）\n"
+            f"✅ code 一次性：{'已验证 — 重复使用被拒绝' if code_onetime else '未通过'}\n"
+            f"✅ 无效 token 被拒：伪造的令牌返回 401\n"
+            f"✅ 完整链路：code → token → data 走通\n\n"
+            f"核心安全机制：\n"
+            f"  • code 一次性 + 短时效 → 即使被截获也难以利用\n"
+            f"  • client_secret 只在后台出现 → 浏览器永远接触不到\n"
+            f"  • state 参数 → 防止攻击者伪造回调\n"
+            f"  • token 有时效 + 可撤销 → 泄露影响有限"
+        )

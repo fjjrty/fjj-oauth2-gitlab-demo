@@ -254,3 +254,132 @@ def run() -> None:
     python -m gitlab_oauth2_demo live         # 对接真实 GitLab（需先注册应用拿到凭证）
 """
     )
+
+
+# ---------------------------------------------------------------------------
+# Web API 用：返回结构化数据（供 api_handlers.py 调用）
+# ---------------------------------------------------------------------------
+
+def get_sections() -> list:
+    """返回 5 个知识点的结构化数据列表。
+
+    每个元素为 dict: {"title": "...", "content": "..."}
+    内容与 CLI `run()` 输出保持一致。
+    """
+    sections = [
+        {
+            "title": "1. OAuth2 到底解决什么问题？",
+            "content": (
+                "一句话：OAuth2 让「第三方平台」能在【用户授权】的前提下，代表用户去访问\n"
+                "用户在【另一个系统】里的数据，而【全程不需要拿到用户的账号密码】。\n\n"
+                "放到你的需求里：\n"
+                "  • 「另一个系统」            = 公司内部 GitLab\n"
+                "  • 「第三方平台」            = 提出需求、想拿数据的那个平台\n"
+                "  • 「用户的数据」            = 该用户有权限访问的项目、仓库、commit 记录\n\n"
+                "如果没有 OAuth2，第三方平台想拿数据只有两条糟糕的老路：\n"
+                "  ✗ 方案A：让用户把 GitLab 账号密码告诉第三方平台。\n"
+                "           —— 极度危险：密码泄露 = 整个 GitLab 账号被接管，且无法只给部分权限、无法随时撤销。\n"
+                "  ✗ 方案B：让用户手动把 Personal Access Token 复制粘贴给第三方平台。\n"
+                "           —— 权限粗糙、容易泄露、撤销麻烦，用户体验差。\n\n"
+                "OAuth2 用「授权，而不是共享密码」的思路解决了这个问题：\n"
+                "  ✓ 用户只在 GitLab 自己的登录页输入密码（第三方平台永远看不到密码）。\n"
+                "  ✓ 用户可以只授予「读取项目」这类有限权限（scope）。\n"
+                "  ✓ 第三方平台最终拿到的是一个有时效、可撤销、权限受限的「令牌 access_token」，\n"
+                "    而不是密码。令牌泄露的影响远小于密码，且能随时吊销。"
+            ),
+        },
+        {
+            "title": "2. OAuth2 的四个角色（以及 GitLab 场景里谁是谁）",
+            "content": (
+                "OAuth2 规范里定义了四个角色。先记住抽象名字，再对应到你的场景：\n\n"
+                "  ┌────────────────────────┬──────────────────────────┬────────────────────────────┐\n"
+                "  │ OAuth2 术语            │ 通俗理解                 │ 你的 GitLab 场景里是谁      │\n"
+                "  ├────────────────────────┼──────────────────────────┼────────────────────────────┤\n"
+                "  │ Resource Owner         │ 资源的主人 = 用户本人    │ 登录 GitLab 的那个开发者    │\n"
+                "  │ Client                 │ 想访问资源的第三方应用   │ 提出需求的第三方平台        │\n"
+                "  │ Authorization Server   │ 负责「登录+发令牌」的一方│ GitLab（它的 /oauth/* 接口）│\n"
+                "  │ Resource Server        │ 真正存放数据、按令牌放行 │ GitLab（它的 /api/v4/* 接口）│\n"
+                "  └────────────────────────┴──────────────────────────┴────────────────────────────┘\n\n"
+                "关键认知（很多人第一次学会卡在这）：\n"
+                "  ★ 在 GitLab 场景里，「授权服务器」和「资源服务器」是【同一个 GitLab】，\n"
+                "    只是它对外提供了两组不同用途的接口：\n"
+                "        - 授权服务器职责：/oauth/authorize（让用户登录并同意授权）\n"
+                "                          /oauth/token    （用授权码换 access_token）\n"
+                "        - 资源服务器职责：/api/v4/projects、/api/v4/.../commits 等（拿令牌来换数据）\n\n"
+                "  ★ 第三方平台（Client）在这里既不是 GitLab，也不是用户，它是「中间的申请方」。\n"
+                "    它需要先在 GitLab 里「注册」自己，拿到一对身份凭证：client_id + client_secret。"
+            ),
+        },
+        {
+            "title": "3. 授权码流程（Authorization Code Flow）",
+            "content": (
+                "OAuth2 有好几种「流程（grant type）」，服务端到服务端、有后端的 Web 应用最常用、也最安全的是\n"
+                "「授权码模式 Authorization Code」。GitLab 接第三方平台，用的就是它。\n\n"
+                "完整的 6 步（U=用户，C=第三方平台，G=GitLab）：\n\n"
+                "【第 0 步｜前置一次性准备】\n"
+                "   第三方平台管理员先在 GitLab 里注册一个 OAuth 应用，填好回调地址 redirect_uri，\n"
+                "   GitLab 发给它：client_id（公开）+ client_secret（保密）。这步只做一次。\n\n"
+                "【第 1 步｜C 把用户「送」去 GitLab 登录】\n"
+                "   用户在第三方平台点「用 GitLab 登录/授权」，第三方平台把浏览器重定向到：\n"
+                "       GET http://<gitlab>/oauth/authorize\n"
+                "           ?client_id=<应用ID>&redirect_uri=<回调地址>\n"
+                "           &response_type=code&scope=read_api&state=<随机字符串>\n\n"
+                "【第 2 步｜U 在 GitLab 上登录并点「同意授权」】\n"
+                "   注意：用户是在 GitLab 自己的页面输密码，第三方平台全程看不到密码。\n\n"
+                "【第 3 步｜G 把用户「送回」第三方平台，并夹带一张 code】\n"
+                "   GitLab 重定向回第三方平台的 redirect_uri：\n"
+                "       GET <回调地址>?code=<授权码>&state=<原样返回的随机串>\n"
+                "   这个 code 是一次性的、很快过期的「临时凭证」，本身还不能拿数据。\n\n"
+                "【第 4 步｜C 在后台用 code + secret 换 access_token】（关键，走后端、不经浏览器）\n"
+                "       POST http://<gitlab>/oauth/token\n"
+                "       body: client_id, client_secret, code, grant_type=authorization_code, redirect_uri\n"
+                "   GitLab 校验通过后返回 access_token + refresh_token。\n\n"
+                "【第 5 步｜C 拿 access_token 去调 GitLab API 取数据】\n"
+                "       GET http://<gitlab>/api/v4/projects\n"
+                "           Header: Authorization: Bearer <access_token>\n\n"
+                "一句话串起来：\n"
+                "   C 把 U 送去 G 登录 → G 发 code 回 C → C 用 code 私下换 token → C 拿 token 取数据。"
+            ),
+        },
+        {
+            "title": "4. GitLab 侧需要提供/配置什么？",
+            "content": (
+                "三方平台接入 GitLab OAuth2 时，GitLab 侧要提供哪些能力或配置？答案：\n\n"
+                "A. GitLab 天生就是一个 OAuth2 授权服务器 + 资源服务器，无需额外装插件。\n"
+                "   它内置了这些标准端点：\n"
+                "       /oauth/authorize   授权端点（用户登录并同意）\n"
+                "       /oauth/token       令牌端点（换 access_token / 刷新 token）\n"
+                "       /oauth/revoke      吊销令牌\n"
+                "       /api/v4/*          资源端点（受令牌保护的数据接口）\n\n"
+                "B. 需要「注册一个 OAuth 应用」，产出 client_id / client_secret / redirect_uri。\n"
+                "   注册位置有三种范围，按需选：\n"
+                "       - 用户级：  用户设置 → Applications（个人自用）\n"
+                "       - 群组级：  群组 → Settings → Applications\n"
+                "       - 实例级：  管理员 Admin Area → Applications（面向全公司的第三方平台，通常用这个）\n\n"
+                "C. 常见 scope（权限范围），按最小够用原则勾：\n"
+                "       - read_user        读用户基本信息\n"
+                "       - read_api         以只读方式访问 API（能列项目、读 commit）\n"
+                "       - read_repository  读仓库内容（clone/读文件）\n"
+                "       - api              完整读写 API（权限过大，非必要不给）\n\n"
+                "D. 网络与地址：\n"
+                "       - 第三方平台的服务器要能访问到 GitLab 的地址\n"
+                "       - redirect_uri 指向第三方平台自己的回调接口，GitLab 要能把用户重定向过去。\n\n"
+                "所以「GitLab 侧要做的」其实就三件事：确认端点可用 → 注册应用拿到 client_id/secret →\n"
+                "勾好 redirect_uri 和 scope。剩下的流程都是第三方平台（Client）按标准去走。"
+            ),
+        },
+        {
+            "title": "5. access_token、refresh_token、state 各是什么",
+            "content": (
+                "  • access_token   真正的「通行证」。调 API 时放在请求头 Authorization: Bearer <token>。\n"
+                "                   有有效期（GitLab 默认约 2 小时），过期就失效。\n"
+                "  • refresh_token  「续命凭证」。access_token 过期后，用它去 /oauth/token 换一张新的，\n"
+                "                   不用再打扰用户重新登录。\n"
+                "  • state          第 1 步 C 生成的随机串，第 3 步 G 原样带回，C 校验它一致，\n"
+                "                   用来防「CSRF 伪造回调」攻击。务必校验。\n"
+                "  • code           一次性、短时效的授权码，只能用来换 token，不能直接调 API。\n\n"
+                "记忆口诀：code 换 token，token 取数据；state 防伪造，refresh 续命。"
+            ),
+        },
+    ]
+    return sections

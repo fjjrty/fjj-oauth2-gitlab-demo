@@ -63,3 +63,48 @@ def describe() -> str:
         f"  GITLAB_REDIRECT_URI = {REDIRECT_URI}\n"
         f"  GITLAB_SCOPE        = {SCOPE}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Web API 用：运行时配置更新（供 api_handlers.py 调用）
+# ---------------------------------------------------------------------------
+
+def is_configured() -> bool:
+    """判断必要凭证是否已配置（Web API 用，等价于 is_ready）。"""
+    return bool(CLIENT_ID and CLIENT_SECRET)
+
+
+def update_from_dict(d: dict) -> None:
+    """接收前端表单数据更新运行时配置。
+
+    注意：这只修改模块级全局变量，不会写入环境变量或文件。
+    进程重启后配置回到环境变量的值。
+    """
+    global BASE_URL, CLIENT_ID, CLIENT_SECRET, REDIRECT_URI, SCOPE
+    if d.get("base_url"):
+        BASE_URL = d["base_url"].rstrip("/")
+    if d.get("client_id"):
+        CLIENT_ID = d["client_id"]
+    if d.get("client_secret"):
+        CLIENT_SECRET = d["client_secret"]
+    if d.get("redirect_uri"):
+        REDIRECT_URI = d["redirect_uri"]
+    if d.get("scope"):
+        SCOPE = d["scope"]
+
+
+def get_summary() -> str:
+    """返回脱敏配置摘要（Web API 用）。"""
+    return describe()
+
+
+def reset() -> None:
+    """重置配置为环境变量值（用于前端"重新配置"功能）。"""
+    global BASE_URL, CLIENT_ID, CLIENT_SECRET, REDIRECT_URI, SCOPE
+    BASE_URL = os.environ.get(
+        "GITLAB_BASE_URL", "http://gitlab-backup02.xiaopeng.local:18080"
+    ).rstrip("/")
+    CLIENT_ID = os.environ.get("GITLAB_CLIENT_ID", "")
+    CLIENT_SECRET = os.environ.get("GITLAB_CLIENT_SECRET", "")
+    REDIRECT_URI = os.environ.get("GITLAB_REDIRECT_URI", "http://localhost:8765/callback")
+    SCOPE = os.environ.get("GITLAB_SCOPE", "read_api")

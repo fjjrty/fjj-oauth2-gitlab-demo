@@ -195,3 +195,121 @@ def run() -> None:
     print("=" * 72)
     print("  真实流程走通！你已经用 OAuth2 令牌从 GitLab 拿到了自己的项目/commit 数据。")
     print("=" * 72)
+
+
+# ---------------------------------------------------------------------------
+# Web API 用：LiveSession 类封装单次授权流程状态
+# ---------------------------------------------------------------------------
+
+class LiveSession:
+    """管理单次 OAuth2 授权流程的状态。
+
+    状态机：init → waiting → success / error
+    """
+
+    def __init__(self):
+        self.state = secrets.token_urlsafe(16)
+        self.status = "waiting"  # waiting | success | error
+        self.error = None
+        self.suggestion = None
+        self.token_masked = None
+        self.projects = []
+        self.commits = []
+        self._access_token = None
+
+    def get_authorize_url(self) -> str:
+        """拼接 GitLab OAuth2 授权 URL。"""
+        params = urllib.parse.urlencode({
+            "client_id": config.CLIENT_ID,
+            "redirect_uri": config.REDIRECT_URI,
+            "response_type": "code",
+            "scope": config.SCOPE,
+            "state": self.state,
+        })
+        return f"{config.BASE_URL}/oauth/authorize?{params}"
+
+    def handle_callback(self, code: str, received_state: str) -> dict:
+        """处理 GitLab 回调：校验 state → 换 token → 调 API。"""
+        # 校验 state
+        if received_state != self.state:
+            self.status = "error"
+            self.error = "state 校验失败，可能存在 CSRF 风险"
+            self.suggestion = "请重新发起授权流程"
+            return self.get_result()
+
+        # 用 code 换 token
+        try:
+            token_resp = self._exchange_token(code)
+        except urllib.error.HTTPError as e:
+            self.status = "error"
+            body = e.read().decode("utf-8", "ignore")[:200]
+            self.error = f"换取 token 失败：HTTP {e.code} - {body}"
+            self.suggestion = "请检查 client_id/client_secret 是否正确，redirect_uri 是否与 GitLab 注册时一致"
+            return self.get_result()
+        except Exception as e:
+            self.status = "error"
+            self.error = f"换取 token 网络错误：{e}"
+            self.suggestion = "请检查 GitLab 地址是否可达，网络是否正常"
+            return self.get_result()
+
+        access_token = token_resp.get("access_token")
+        if not access_token:
+            self.status = "error"
+            self.error = f"响应中无 access_token: {token_resp}"
+            self.suggestion = "请检查 OAuth 应用配置是否正确"
+            return self.get_result()
+
+        self._access_token = access_token
+        # 脱敏 token
+        if len(access_token) > 6:
+            self.token_masked = access_token[:3] + "****" + access_token[-2:]
+        else:
+            self.token_masked = "****"
+
+        # 调 API 取项目
+        try:
+            self.projects = _get_api("/api/v4/projects?membership=true&per_page=10", access_token)
+        except Exception as e:
+            self.status = "error"
+            self.error = f"获取项目列表失败：{e}"
+            self.suggestion = "token 有效但 API 调用失败，请检查 scope 是否包含 read_api"
+            return self.get_result()
+
+        # 取第一个项目的 commit
+        if self.projects:
+            pid = self.projects[0].get("id")
+            try:
+                self.commits = _get_api(
+                    f"/api/v4/projects/{pid}/repository/commits?per_page=5", access_token)
+            except Exception:
+                self.commits = []  # commit 获取失败不影响整体成功
+
+        self.status = "success"
+        return self.get_result()
+
+    def get_result(self) -> dict:
+        """返回当前状态数据。"""
+        result = {"status": self.status}
+        if self.status == "success":
+            result["token_masked"] = self.token_masked
+            result["projects"] = self.projects[:10] if self.projects else []
+            result["commits"] = self.commits[:5] if self.commits else []
+        elif self.status == "error":
+            result["error"] = self.error
+            result["suggestion"] = self.suggestion
+        return result
+
+    def _exchange_token(self, code: str) -> dict:
+        """向 GitLab /oauth/token 换取 access_token。"""
+        url = f"{config.BASE_URL}/oauth/token"
+        data = urllib.parse.urlencode({
+            "client_id": config.CLIENT_ID,
+            "client_secret": config.CLIENT_SECRET,
+            "code": code,
+            "grant_type": "authorization_code",
+            "redirect_uri": config.REDIRECT_URI,
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=data, method="POST")
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))

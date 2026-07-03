@@ -1,0 +1,13 @@
+  [03/Jul/2026 05:48:40] "GET / HTTP/1.1" 200 -
+  [03/Jul/2026 05:48:45] "GET / HTTP/1.1" 200 -
+  [03/Jul/2026 05:48:45] "GET /static/style.css HTTP/1.1" 200 -
+  [03/Jul/2026 05:48:45] "GET /static/app.js HTTP/1.1" 200 -
+  [03/Jul/2026 05:48:45] "GET /favicon.ico HTTP/1.1" 404 -
+  [03/Jul/2026 05:49:39] "GET /api/learn HTTP/1.1" 200 -
+  [03/Jul/2026 05:50:13] "POST /api/simulate/start HTTP/1.1" 200 -
+  [03/Jul/2026 05:50:14] "POST /api/simulate/step HTTP/1.1" 200 -
+  [03/Jul/2026 05:50:20] "POST /api/simulate/step HTTP/1.1" 200 -
+  [03/Jul/2026 05:50:45] "POST /api/simulate/all HTTP/1.1" 200 -
+  [03/Jul/2026 05:51:26] "GET /api/live/status HTTP/1.1" 200 -
+  [03/Jul/2026 05:51:53] "GET /api/learn HTTP/1.1" 200 -
+  [03/Jul/2026 05:52:10] "GET /api/live/status HTTP/1.1" 200 -
