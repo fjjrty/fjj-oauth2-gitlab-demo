@@ -56,7 +56,7 @@ http://localhost:5173
 
 - **Name / 名称**：例如 `OAuth2 Demo`
 - **Redirect URI / 重定向 URI**：`http://localhost:5173/callback`
-- **Scopes / 范围**：勾选 `api`、`read_user`、`read_repository`
+- **Scopes / 范围**：勾选 `api`、`read_user`、`read_repository`、`write_repository`
 - **Confidential / 机密**：勾选
 
 保存后 GitLab 会给出：

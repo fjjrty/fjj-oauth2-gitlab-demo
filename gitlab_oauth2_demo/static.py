@@ -509,8 +509,8 @@ function renderLiveForm(statusData) {
         '<input id=\"f-redirect\" type=\"url\" value=\"' +
         escapeHtml(statusData.redirect_uri || 'http://localhost:5173/callback') + '\"></div>' +
       '<div class=\"form-group\"><label>Scope</label>' +
-        '<input id=\"f-scope\" type=\"text\" value=\"api read_user read_repository write_repository read_registry write_registry\">' +
-        '<small>需要在 GitLab OAuth 应用里勾选 api、read_user、read_repository、write_repository、read_registry、write_registry</small></div>' +
+        '<input id=\"f-scope\" type=\"text\" value=\"api read_user read_repository write_repository\">' +
+        '<small>需要在 GitLab OAuth 应用里勾选 api、read_user、read_repository、write_repository</small></div>' +
       '<button class=\"btn btn-primary\" id=\"btn-save-config\">保存配置并继续</button>' +
     '</div>';
 
