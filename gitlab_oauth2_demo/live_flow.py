@@ -100,6 +100,36 @@ def _get_api(path: str, access_token: str):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _get_api_all_pages(path: str, access_token: str) -> list:
+    """分页拉取 GitLab 列表接口的全部结果。"""
+    parsed = urllib.parse.urlsplit(path)
+    params = [
+        (k, v) for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        if k not in ("page", "per_page")
+    ]
+    projects = []
+    page = 1
+
+    while True:
+        page_params = params + [("per_page", "100"), ("page", str(page))]
+        page_path = parsed.path + "?" + urllib.parse.urlencode(page_params)
+        url = f"{config.BASE_URL}{page_path}"
+        req = urllib.request.Request(url, method="GET")
+        req.add_header("Authorization", f"Bearer {access_token}")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            next_page = resp.headers.get("X-Next-Page", "").strip()
+
+        if not isinstance(data, list):
+            return data
+        projects.extend(data)
+        if not next_page:
+            break
+        page = int(next_page)
+
+    return projects
+
+
 def run() -> None:
     print()
     print("=" * 72)
@@ -170,14 +200,14 @@ def run() -> None:
     print(f"     token_type={token_resp.get('token_type')} expires_in={token_resp.get('expires_in')}秒")
 
     # ---- 第 5 步：调 API 取项目 ----
-    print("\n【第 5 步】带 Bearer token 调 GET /api/v4/projects?membership=true ...")
+    print("\n【第 5 步】带 Bearer token 分页调 GET /api/v4/projects?membership=true ...")
     try:
-        projects = _get_api("/api/v4/projects?membership=true&per_page=10", access_token)
+        projects = _get_api_all_pages("/api/v4/projects?membership=true", access_token)
     except Exception as e:
         print(f"  ❌ 调用项目接口失败：{e}")
         return
-    print(f"  ✅ 拿到 {len(projects)} 个项目：")
-    for p in projects[:10]:
+    print(f"  ✅ 拿到全部 {len(projects)} 个项目：")
+    for p in projects:
         print(f"     - [{p.get('id')}] {p.get('path_with_namespace')}")
 
     # ---- 第 6 步：取第一个项目的 commit ----
@@ -268,7 +298,7 @@ class LiveSession:
 
         # 调 API 取项目
         try:
-            self.projects = _get_api("/api/v4/projects?membership=true&per_page=10", access_token)
+            self.projects = _get_api_all_pages("/api/v4/projects?membership=true", access_token)
         except Exception as e:
             self.status = "error"
             self.error = f"获取项目列表失败：{e}"
@@ -292,7 +322,8 @@ class LiveSession:
         result = {"status": self.status}
         if self.status == "success":
             result["token_masked"] = self.token_masked
-            result["projects"] = self.projects[:10] if self.projects else []
+            result["project_count"] = len(self.projects) if self.projects else 0
+            result["projects"] = self.projects if self.projects else []
             result["commits"] = self.commits[:5] if self.commits else []
         elif self.status == "error":
             result["error"] = self.error

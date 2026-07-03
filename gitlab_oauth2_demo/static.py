@@ -594,7 +594,9 @@ function renderLiveSuccess(data) {
   var html = '<div class=\"live-result\"><h3>✅ 授权成功</h3>' +
     '<p><strong>Access Token (脱敏):</strong> <code>' + escapeHtml(data.token_masked || '') + '</code></p>';
   if (data.projects && data.projects.length) {
-    html += '<h4 style=\"margin:1rem 0 0.5rem\">项目列表</h4><table><tr><th>ID</th><th>项目路径</th></tr>';
+    var projectCount = data.project_count || data.projects.length;
+    html += '<h4 style=\"margin:1rem 0 0.5rem\">全部项目（' + projectCount + '）</h4>' +
+      '<table><tr><th>ID</th><th>项目路径</th></tr>';
     data.projects.forEach(function(p) {
       html += '<tr><td>' + p.id + '</td><td>' + escapeHtml(p.path_with_namespace || p.name) + '</td></tr>';
     });
