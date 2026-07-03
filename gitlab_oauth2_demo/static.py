@@ -21,6 +21,7 @@ INDEX_HTML = """\
   <div class="nav-brand">GitLab × OAuth2 教学</div>
   <div class="nav-tabs">
     <a href="#/home" class="nav-tab" data-tab="home">首页</a>
+    <a href="#/flow" class="nav-tab" data-tab="flow">流程图</a>
     <a href="#/learn" class="nav-tab" data-tab="learn">Learn</a>
     <a href="#/simulate" class="nav-tab" data-tab="simulate">Simulate</a>
     <a href="#/live" class="nav-tab" data-tab="live">Live</a>
@@ -80,6 +81,57 @@ body {
 .card-live .card-badge { background: #ff9800; }
 .card h3 { margin-bottom: 0.5rem; font-size: 1.1rem; }
 .card p { color: #666; font-size: 0.9rem; }
+
+/* OAuth2 流程图 */
+.flow-hero {
+  background: #fff; border-radius: 8px; padding: 1.5rem;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.06); margin-bottom: 1.25rem;
+}
+.flow-title { font-size: 1.4rem; margin-bottom: 0.35rem; }
+.flow-subtitle { color: #666; font-size: 0.95rem; }
+.flow-diagram {
+  background: #fff; border-radius: 8px; padding: 1.25rem;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.06); overflow-x: auto;
+}
+.flow-lanes {
+  display: grid; grid-template-columns: repeat(3, minmax(170px, 1fr));
+  gap: 1rem; min-width: 640px; margin-bottom: 1rem;
+}
+.flow-lane {
+  border: 1px solid #e0e0e0; border-radius: 8px; padding: 1rem;
+  background: #fafafa; min-height: 120px;
+}
+.flow-lane strong { display: block; font-size: 1.05rem; margin-bottom: 0.25rem; }
+.flow-lane span { color: #666; font-size: 0.85rem; }
+.flow-steps {
+  display: grid; grid-template-columns: 42px minmax(180px, 1fr) 62px minmax(180px, 1fr);
+  gap: 0.75rem; align-items: center; min-width: 640px;
+}
+.flow-step-num {
+  width: 34px; height: 34px; border-radius: 50%; display: flex;
+  align-items: center; justify-content: center; background: #2196f3;
+  color: #fff; font-weight: 700; font-size: 0.9rem;
+}
+.flow-box {
+  border: 1px solid #d6e8f8; background: #f5fbff; border-radius: 8px;
+  padding: 0.8rem 0.9rem; min-height: 68px;
+}
+.flow-box strong { display: block; margin-bottom: 0.2rem; }
+.flow-box span { color: #555; font-size: 0.85rem; }
+.flow-arrow { text-align: center; color: #1565c0; font-weight: 700; }
+.flow-note {
+  margin-top: 1rem; padding: 0.9rem 1rem; border-radius: 8px;
+  background: #fff8e1; border: 1px solid #ffe0a3; color: #5f4700;
+  font-size: 0.9rem;
+}
+.flow-legend {
+  margin-top: 1rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+}
+.flow-legend-item {
+  background: #f5f5f5; border-radius: 8px; padding: 0.75rem 0.9rem;
+  font-size: 0.88rem; color: #444;
+}
 
 /* Learn 模式 */
 .learn-section { margin-bottom: 1rem; }
@@ -166,7 +218,7 @@ body {
 /* 响应式 */
 @media (max-width: 600px) {
   .navbar { flex-direction: column; height: auto; padding: 0.75rem; }
-  .nav-tabs { margin-top: 0.5rem; }
+  .nav-tabs { margin-top: 0.5rem; flex-wrap: wrap; justify-content: center; }
   .container { padding: 1rem; }
 }
 """
@@ -208,22 +260,68 @@ function updateNav() {
 function renderHome() {
   app.innerHTML =
     '<h2 class=\"home-title\">GitLab × OAuth2 教学控制台</h2>' +
-    '<p class=\"home-subtitle\">推荐学习顺序：Learn → Simulate → Live</p>' +
+    '<p class=\"home-subtitle\">推荐学习顺序：Learn → 流程图 → Simulate → Live</p>' +
     '<div class=\"cards\">' +
       '<div class=\"card card-learn\" onclick=\"location.hash=\\'#/learn\\'\">' +
         '<span class=\"card-badge\">① 推荐先学</span>' +
         '<h3>Learn — 概念讲解</h3>' +
         '<p>纯文字讲清 OAuth2 核心概念与 GitLab 角色。离线，不联网。</p>' +
       '</div>' +
+      '<div class="card card-simulate" onclick="location.hash=\\'#/flow\\'">' +
+        '<span class="card-badge">② 一眼看懂</span>' +
+        '<h3>流程图 — U / C / G</h3>' +
+        '<p>把用户、第三方平台、GitLab 之间的 code 与 token 流向画出来。</p>' +
+      '</div>' +
       '<div class=\"card card-simulate\" onclick=\"location.hash=\\'#/simulate\\'\">' +
-        '<span class=\"card-badge\">② 看流程</span>' +
+        '<span class=\"card-badge\">③ 看流程</span>' +
         '<h3>Simulate — 模拟流程</h3>' +
         '<p>在内存里跑完整授权码流程，逐步看请求/响应。无需凭证。</p>' +
       '</div>' +
       '<div class=\"card card-live\" onclick=\"location.hash=\\'#/live\\'\">' +
-        '<span class=\"card-badge\">③ 实战</span>' +
+        '<span class=\"card-badge\">④ 实战</span>' +
         '<h3>Live — 真实对接</h3>' +
         '<p>连接真实 GitLab，走一遍完整 OAuth2 授权码流程。需配凭证。</p>' +
+      '</div>' +
+    '</div>';
+}
+
+
+// --- 流程图视图 ---
+function renderFlow() {
+  app.innerHTML =
+    '<div class="flow-hero">' +
+      '<h2 class="flow-title">OAuth2 授权码流程图</h2>' +
+      '<p class="flow-subtitle">C 把 U 送去 G 登录 → G 发 code 回 C → C 用 code 私下换 token → C 拿 token 取数据。</p>' +
+    '</div>' +
+    '<div class="flow-diagram">' +
+      '<div class="flow-lanes">' +
+        '<div class="flow-lane"><strong>U：用户</strong><span>真正拥有 GitLab 数据的人，只在 GitLab 登录和授权。</span></div>' +
+        '<div class="flow-lane"><strong>C：第三方平台</strong><span>想代表用户访问数据，但不能拿用户密码。</span></div>' +
+        '<div class="flow-lane"><strong>G：GitLab</strong><span>负责登录授权、发 code、换 token、保护 API 数据。</span></div>' +
+      '</div>' +
+      '<div class="flow-steps">' +
+        '<div class="flow-step-num">1</div>' +
+        '<div class="flow-box"><strong>C → U</strong><span>C 生成授权链接，让浏览器跳到 GitLab。</span></div>' +
+        '<div class="flow-arrow">→</div>' +
+        '<div class="flow-box"><strong>U → G</strong><span>用户在 GitLab 登录，并同意授权给 C。</span></div>' +
+        '<div class="flow-step-num">2</div>' +
+        '<div class="flow-box"><strong>G → C</strong><span>GitLab 通过 redirect_uri 把一次性 code 发回 C。</span></div>' +
+        '<div class="flow-arrow">←</div>' +
+        '<div class="flow-box"><strong>浏览器回调</strong><span>地址类似 /callback?code=xxx&state=yyy。</span></div>' +
+        '<div class="flow-step-num">3</div>' +
+        '<div class="flow-box"><strong>C → G</strong><span>C 在后端用 code + client_secret 私下换 token。</span></div>' +
+        '<div class="flow-arrow">⇄</div>' +
+        '<div class="flow-box"><strong>G → C</strong><span>GitLab 校验通过后返回 access_token。</span></div>' +
+        '<div class="flow-step-num">4</div>' +
+        '<div class="flow-box"><strong>C → G API</strong><span>C 带 Bearer token 调 GitLab API。</span></div>' +
+        '<div class="flow-arrow">⇄</div>' +
+        '<div class="flow-box"><strong>G → C</strong><span>GitLab 返回用户授权范围内的项目、仓库、commit 等数据。</span></div>' +
+      '</div>' +
+      '<div class="flow-note"><strong>关键点：</strong>用户密码不会给 C；code 只能用一次；token 应保存在 C 的后端，不应该暴露在前端页面里。</div>' +
+      '<div class="flow-legend">' +
+        '<div class="flow-legend-item"><strong>code</strong><br>短期、一次性的换票凭证。</div>' +
+        '<div class="flow-legend-item"><strong>access_token</strong><br>C 调 GitLab API 时使用的访问令牌。</div>' +
+        '<div class="flow-legend-item"><strong>state</strong><br>C 用来防止回调被伪造或串号。</div>' +
       '</div>' +
     '</div>';
 }
@@ -528,6 +626,7 @@ function render() {
   var route = getRoute();
   switch(route) {
     case 'learn': renderLearn(); break;
+    case 'flow': renderFlow(); break;
     case 'simulate': renderSimulate(); break;
     case 'live': renderLive(); break;
     default: renderHome();
