@@ -22,6 +22,16 @@ gitlab_oauth2_demo/
 
 只依赖 **Python 标准库**（`http.server`、`urllib`），无需 `pip install` 任何东西。要求 Python 3.7+。
 
+## 快速启动
+
+仓库根目录提供了 `start.sh`，等价于 `python -m gitlab_oauth2_demo`，参数原样转发：
+
+```bash
+./start.sh                # 启动 Web 控制台（默认端口 5173）
+./start.sh --port 8080    # 指定端口启动 Web 控制台
+./start.sh learn          # 等价于 python -m gitlab_oauth2_demo learn
+```
+
 ## 三种模式
 
 推荐学习顺序：**learn → simulate → live**
