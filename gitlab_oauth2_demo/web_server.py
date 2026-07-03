@@ -13,6 +13,13 @@ from . import api_handlers
 from . import static
 
 
+class FastStopHTTPServer(http.server.ThreadingHTTPServer):
+    """请求放到 daemon 线程里处理，Ctrl+C 时主线程能立即退出。"""
+
+    daemon_threads = True
+    block_on_close = False
+
+
 class WebHandler(http.server.BaseHTTPRequestHandler):
     """请求路由器：将请求分发到静态资源或 API 处理函数。"""
 
@@ -98,7 +105,7 @@ def start(port: int = 5173) -> None:
     url = f"http://localhost:{port}"
 
     try:
-        server = http.server.HTTPServer((host, port), WebHandler)
+        server = FastStopHTTPServer((host, port), WebHandler)
     except OSError as e:
         # 端口占用（Linux errno 98, macOS errno 48）
         if e.errno in (98, 48) or "Address already in use" in str(e):
@@ -111,7 +118,7 @@ def start(port: int = 5173) -> None:
     print("=" * 60)
     print(f"  GitLab × OAuth2 教学控制台已启动")
     print(f"  访问地址: {url}")
-    print(f"  按 Ctrl+C 停止服务")
+    print(f"  按 Ctrl+C 或点击页面右上角“停止服务”停止")
     print("=" * 60)
     print()
 
@@ -122,7 +129,7 @@ def start(port: int = 5173) -> None:
         pass
 
     try:
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.1)
     except KeyboardInterrupt:
         pass
     finally:
