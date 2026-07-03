@@ -509,8 +509,8 @@ function renderLiveForm(statusData) {
         '<input id=\"f-redirect\" type=\"url\" value=\"' +
         escapeHtml(statusData.redirect_uri || 'http://localhost:5173/callback') + '\"></div>' +
       '<div class=\"form-group\"><label>Scope</label>' +
-        '<input id=\"f-scope\" type=\"text\" value=\"api read_user read_repository\">' +
-        '<small>需要在 GitLab OAuth 应用里勾选 api、read_user、read_repository</small></div>' +
+        '<input id=\"f-scope\" type=\"text\" value=\"api read_user read_repository write_repository read_registry write_registry\">' +
+        '<small>需要在 GitLab OAuth 应用里勾选 api、read_user、read_repository、write_repository、read_registry、write_registry</small></div>' +
       '<button class=\"btn btn-primary\" id=\"btn-save-config\">保存配置并继续</button>' +
     '</div>';
 
@@ -610,6 +610,15 @@ function renderLiveSuccess(data) {
     });
     html += '</table>';
   }
+  if (data.branches && data.branches.length) {
+    html += '<h4 style=\"margin:1rem 0 0.5rem\">分支列表样例</h4>' +
+      '<table><tr><th>分支</th><th>默认</th><th>保护</th></tr>';
+    data.branches.forEach(function(branch) {
+      html += '<tr><td>' + escapeHtml(branch.name || '') + '</td><td>' +
+        (branch.default ? '是' : '否') + '</td><td>' + (branch.protected ? '是' : '否') + '</td></tr>';
+    });
+    html += '</table>';
+  }
   if (data.repository_tree && data.repository_tree.length) {
     html += '<h4 style=\"margin:1rem 0 0.5rem\">仓库目录样例</h4>' +
       '<table><tr><th>类型</th><th>路径</th></tr>';
@@ -631,10 +640,17 @@ function renderLiveSuccess(data) {
       '<button class=\"btn btn-warning\" id=\"btn-star-demo\" data-project-id=\"' + data.projects[0].id + '\">执行写操作演示</button>' +
       '<div id=\"write-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
   }
+  if (data.branch_demo_available && data.projects && data.projects.length) {
+    html += '<div style=\"margin-top:0.75rem\">' +
+      '<button class=\"btn btn-warning\" id=\"btn-branch-demo\" data-project-id=\"' + data.projects[0].id + '\">创建临时分支并删除</button>' +
+      '<div id=\"branch-demo-result\" style=\"margin-top:0.75rem\"></div></div>';
+  }
   html += '</div>';
   document.getElementById('live-result').innerHTML = html;
   var starDemoBtn = document.getElementById('btn-star-demo');
   if (starDemoBtn) { starDemoBtn.onclick = runStarDemo; }
+  var branchDemoBtn = document.getElementById('btn-branch-demo');
+  if (branchDemoBtn) { branchDemoBtn.onclick = runBranchDemo; }
   var btn = document.getElementById('btn-authorize');
   if (btn) { btn.disabled = false; btn.textContent = '重新授权'; }
 }
@@ -657,6 +673,27 @@ function runStarDemo() {
   }).finally(function() {
     btn.disabled = false;
     btn.textContent = '再次执行写操作演示';
+  });
+}
+
+function runBranchDemo() {
+  var btn = document.getElementById('btn-branch-demo');
+  var resultBox = document.getElementById('branch-demo-result');
+  if (!btn || !resultBox) return;
+  btn.disabled = true;
+  btn.textContent = '执行中...';
+  fetchAPI('/api/live/branch-demo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project_id: btn.dataset.projectId })
+  }).then(function(data) {
+    resultBox.innerHTML = '<div class=\"sim-summary\">' + escapeHtml(data.message || '分支操作演示完成') + '</div>';
+  }).catch(function(e) {
+    resultBox.innerHTML = '<div class=\"error-box\">' + escapeHtml(e.error || String(e)) +
+      (e.suggestion ? '<div class=\"suggestion\">' + escapeHtml(e.suggestion) + '</div>' : '') + '</div>';
+  }).finally(function() {
+    btn.disabled = false;
+    btn.textContent = '再次创建临时分支并删除';
   });
 }
 

@@ -10,7 +10,7 @@ config.py —— 真实授权页的配置
     export GITLAB_CLIENT_SECRET="对应的Secret"
     # 回调地址必须和你在 GitLab 注册应用时填的完全一致，默认用下面这个本地地址即可
     export GITLAB_REDIRECT_URI="http://localhost:5173/callback"
-    export GITLAB_SCOPE="api read_user read_repository"
+    export GITLAB_SCOPE="api read_user read_repository write_repository read_registry write_registry"
 
 安全提醒：client_secret 属于敏感信息，不要提交到 git 仓库，建议用环境变量传入。
 """
@@ -30,7 +30,7 @@ CLIENT_SECRET = os.environ.get("GITLAB_CLIENT_SECRET", "")
 REDIRECT_URI = os.environ.get("GITLAB_REDIRECT_URI", "http://localhost:5173/callback")
 
 # 申请的权限范围。api 用于演示读写 API，read_user/read_repository 用于展示更多资源。
-SCOPE = os.environ.get("GITLAB_SCOPE", "api read_user read_repository")
+SCOPE = os.environ.get("GITLAB_SCOPE", "api read_user read_repository write_repository read_registry write_registry")
 
 
 def redirect_host_port():
@@ -107,4 +107,4 @@ def reset() -> None:
     CLIENT_ID = os.environ.get("GITLAB_CLIENT_ID", "")
     CLIENT_SECRET = os.environ.get("GITLAB_CLIENT_SECRET", "")
     REDIRECT_URI = os.environ.get("GITLAB_REDIRECT_URI", "http://localhost:5173/callback")
-    SCOPE = os.environ.get("GITLAB_SCOPE", "api read_user read_repository")
+    SCOPE = os.environ.get("GITLAB_SCOPE", "api read_user read_repository write_repository read_registry write_registry")

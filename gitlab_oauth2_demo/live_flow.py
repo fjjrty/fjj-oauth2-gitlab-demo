@@ -253,6 +253,7 @@ class LiveSession:
         self.user = None
         self.projects = []
         self.repository_tree = []
+        self.branches = []
         self.commits = []
         self._access_token = None
 
@@ -328,6 +329,11 @@ class LiveSession:
             except Exception:
                 self.repository_tree = []
             try:
+                self.branches = _get_api(
+                    f"/api/v4/projects/{pid}/repository/branches?per_page=20", access_token)
+            except Exception:
+                self.branches = []
+            try:
                 self.commits = _get_api(
                     f"/api/v4/projects/{pid}/repository/commits?per_page=5", access_token)
             except Exception:
@@ -370,6 +376,47 @@ class LiveSession:
             "message": "已完成：星标项目 → 立即取消星标。这个操作证明 token 具备写 API 的能力，且没有留下星标状态。",
         }
 
+    def run_branch_demo(self, project_id=None) -> dict:
+        """执行一次可回滚分支操作：创建临时分支后立即删除。"""
+        if not self._access_token:
+            return {"ok": False, "error": "尚未完成授权，无法执行分支操作"}
+        if not self.projects:
+            return {"ok": False, "error": "没有可操作的项目"}
+
+        project = self.projects[0]
+        pid = project_id or project.get("id")
+        for item in self.projects:
+            if str(item.get("id")) == str(pid):
+                project = item
+                break
+
+        ref = project.get("default_branch") or "main"
+        branch_name = "oauth2-demo-temp-branch"
+        query = urllib.parse.urlencode({"branch": branch_name, "ref": ref})
+        encoded_branch = urllib.parse.quote(branch_name, safe="")
+
+        try:
+            _request_api(f"/api/v4/projects/{pid}/repository/branches?{query}", self._access_token, "POST")
+            _request_api(f"/api/v4/projects/{pid}/repository/branches/{encoded_branch}", self._access_token, "DELETE")
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "ignore")[:200]
+            return {
+                "ok": False,
+                "error": f"分支操作失败：HTTP {e.code} - {body}",
+                "suggestion": "请确认 GitLab OAuth 应用和本次授权 scope 包含 api、write_repository，且你对该项目有创建分支权限。",
+            }
+        except Exception as e:
+            return {"ok": False, "error": f"分支操作失败：{e}"}
+
+        return {
+            "ok": True,
+            "project_id": pid,
+            "project_name": project.get("path_with_namespace") or project.get("name") or "",
+            "branch_name": branch_name,
+            "ref": ref,
+            "message": f"已完成：从 {ref} 创建临时分支 {branch_name} → 立即删除。这个操作证明 token 可以操作仓库分支，且没有留下临时分支。",
+        }
+
     def get_result(self) -> dict:
         """返回当前状态数据。"""
         result = {"status": self.status}
@@ -379,8 +426,10 @@ class LiveSession:
             result["project_count"] = len(self.projects) if self.projects else 0
             result["projects"] = self.projects if self.projects else []
             result["repository_tree"] = self.repository_tree[:8] if self.repository_tree else []
+            result["branches"] = self.branches[:20] if self.branches else []
             result["commits"] = self.commits[:5] if self.commits else []
             result["write_demo_available"] = bool(self.projects)
+            result["branch_demo_available"] = bool(self.projects)
         elif self.status == "error":
             result["error"] = self.error
             result["suggestion"] = self.suggestion

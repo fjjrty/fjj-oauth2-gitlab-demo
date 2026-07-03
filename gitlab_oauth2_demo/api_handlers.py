@@ -206,6 +206,20 @@ def handle_live_star_demo(handler) -> None:
     _send_json(handler, result, 200 if result.get("ok") else 400)
 
 
+def handle_live_branch_demo(handler) -> None:
+    """POST /api/live/branch-demo — 执行一次可回滚的分支写操作演示。"""
+    global _live_session
+    if _live_session is None or _live_session.status != "success":
+        _send_json(handler, {"ok": False, "error": "请先完成 OAuth2 授权"}, 400)
+        return
+
+    body = _read_json_body(handler)
+    if body is None:
+        return
+    result = _live_session.run_branch_demo(body.get("project_id"))
+    _send_json(handler, result, 200 if result.get("ok") else 400)
+
+
 
 
 def handle_callback(handler) -> None:

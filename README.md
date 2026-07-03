@@ -64,7 +64,7 @@ http://localhost:5173
 - **Application ID**：填到页面的 `Client ID`
 - **Secret**：填到页面的 `Client Secret`
 
-`code` 和 `access_token` 不需要手动复制。点击授权后，GitLab 会把 `code` 回调到 `http://localhost:5173/callback`，程序再用 `code + client_secret` 换 `access_token`。授权成功后页面会展示当前用户、全部项目、仓库目录样例，并提供一次“星标项目 → 取消星标”的可回滚写操作演示。
+`code` 和 `access_token` 不需要手动复制。点击授权后，GitLab 会把 `code` 回调到 `http://localhost:5173/callback`，程序再用 `code + client_secret` 换 `access_token`。授权成功后页面会展示当前用户、全部项目、分支列表、仓库目录样例，并提供“星标项目 → 取消星标”和“创建临时分支 → 删除临时分支”的可回滚写操作演示。
 
 ## GitLab 在 OAuth2 中的角色
 
