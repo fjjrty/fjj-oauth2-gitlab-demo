@@ -74,6 +74,17 @@ def _read_json_body(handler):
         return None
 
 
+def handle_server_shutdown(handler) -> None:
+    """POST /api/server/shutdown — 从 Web 页面停止本地教学服务。"""
+    _send_json(handler, {"ok": True, "message": "服务正在停止，可以关闭这个页面。"})
+
+    def stop_server():
+        time.sleep(0.1)
+        handler.server.shutdown()
+
+    threading.Thread(target=stop_server, daemon=True).start()
+
+
 def handle_learn(handler) -> None:
     """GET /api/learn — 返回 5 个知识点的结构化数据。"""
     from . import concepts

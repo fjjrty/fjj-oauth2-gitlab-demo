@@ -59,6 +59,8 @@ class WebHandler(http.server.BaseHTTPRequestHandler):
             api_handlers.handle_live_full_demo(self)
         elif path == "/api/live/full-demo-cleanup":
             api_handlers.handle_live_full_demo_cleanup(self)
+        elif path == "/api/server/shutdown":
+            api_handlers.handle_server_shutdown(self)
         else:
             self._send_404()
 
@@ -122,5 +124,7 @@ def start(port: int = 5173) -> None:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n  服务已停止。")
+        pass
+    finally:
         server.server_close()
+        print("\n  服务已停止，端口已释放。")

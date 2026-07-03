@@ -26,6 +26,7 @@ INDEX_HTML = """\
     <a href="#/simulate" class="nav-tab" data-tab="simulate">Simulate</a>
     <a href="#/live" class="nav-tab" data-tab="live">Live</a>
   </div>
+  <button id="btn-stop-server" class="nav-stop" type="button">停止服务</button>
 </nav>
 <main id="app" class="container"></main>
 <script src="/static/app.js"></script>
@@ -55,6 +56,12 @@ body {
 }
 .nav-tab:hover { background: rgba(255,255,255,0.1); color: #fff; }
 .nav-tab.active { background: rgba(255,255,255,0.2); color: #fff; font-weight: 600; }
+.nav-stop {
+  margin-left: auto; border: 1px solid rgba(255,255,255,0.35); background: transparent;
+  color: #fff; border-radius: 6px; padding: 0.45rem 0.75rem; cursor: pointer; font-size: 0.85rem;
+}
+.nav-stop:hover { background: rgba(255,255,255,0.12); }
+.nav-stop:disabled { opacity: 0.65; cursor: default; }
 
 /* 主容器 */
 .container { max-width: 960px; margin: 0 auto; padding: 2rem 1.5rem; }
@@ -219,6 +226,7 @@ body {
 @media (max-width: 600px) {
   .navbar { flex-direction: column; height: auto; padding: 0.75rem; }
   .nav-tabs { margin-top: 0.5rem; flex-wrap: wrap; justify-content: center; }
+  .nav-stop { margin-left: 0; margin-top: 0.5rem; }
   .container { padding: 1rem; }
 }
 """
@@ -237,6 +245,23 @@ function fetchAPI(url, opts) {
     }
     return r.json();
   });
+}
+
+function bindStopServer() {
+  var btn = document.getElementById('btn-stop-server');
+  if (!btn) return;
+  btn.onclick = function() {
+    btn.disabled = true;
+    btn.textContent = '停止中...';
+    fetchAPI('/api/server/shutdown', { method: 'POST' }).then(function(data) {
+      app.innerHTML = '<section class="panel"><h2>服务已停止</h2><p>' +
+        escapeHtml(data.message || '本地服务正在停止，可以关闭这个页面。') + '</p></section>';
+      btn.textContent = '已停止';
+    }).catch(function() {
+      app.innerHTML = '<section class="panel"><h2>服务停止请求已发送</h2><p>如果页面不再响应，说明本地服务已经退出。</p></section>';
+      btn.textContent = '已停止';
+    });
+  };
 }
 
 // --- 路由 ---
@@ -818,6 +843,7 @@ function render() {
 }
 
 window.addEventListener('hashchange', render);
+bindStopServer();
 render();
 })();
 """
