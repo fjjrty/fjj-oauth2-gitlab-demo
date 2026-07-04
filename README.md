@@ -50,12 +50,13 @@ http://localhost:5173
 
 停止服务可以按 `Ctrl+C`，也可以点击页面右上角的“停止服务”。如果你是双击 `start.bat` 打开的窗口，Windows 可能会拦截 Ctrl+C，这时直接用页面按钮更直观。
 
-页面顶部提供几个入口：
+页面按照新手真正的理解顺序组织：
 
-- **流程图**：看 U（用户）、C（第三方平台）、G（GitLab）之间的授权码流程。
-- **Learn**：看 OAuth2 和 GitLab 角色说明。
-- **Simulate**：离线模拟完整授权码流程。
-- **Live**：填写一个 GitLab OAuth 应用信息，然后「添加多个用户授权」，感受一个应用下多个用户各自持有独立令牌的多用户模型。
+- **关系全景**：先看用户、第三方平台、GitLab 与“GitLab 应用”的关系和完整流程图。
+- **我是用户**：代入普通用户，理解自己会看到什么、需要判断什么。
+- **我是管理员**：区分 GitLab 管理员和平台管理员的配置、开发与安全责任。
+- **动手演练**：无需账号，逐步观察授权码流程中的真实请求与响应结构。
+- **连接 GitLab**：登记一个应用，让多个用户分别授权，观察独立令牌的刷新与撤销。
 
 ## GitLab 应用配置
 
@@ -65,7 +66,7 @@ http://localhost:5173
 
 - **Name / 名称**：例如 `OAuth2 Demo`
 - **Redirect URI / 重定向 URI**：`http://localhost:5173/callback`
-- **Scopes / 范围**：勾选 `api`、`read_user`、`read_repository`、`write_repository`
+- **Scopes / 范围**：教学入门建议先勾选 `read_api`、`read_user`、`read_repository`；只有确实需要写入时再增加 `write_repository` 或权限更宽的 `api`
 - **Confidential / 机密**：勾选
 
 保存后 GitLab 会给出：
