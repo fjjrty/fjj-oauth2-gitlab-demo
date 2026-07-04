@@ -1,7 +1,7 @@
 """
 __main__.py —— Web 控制台入口
 
-统一启动方式：运行仓库根目录的 start.bat。
+统一启动方式：运行仓库根目录的 start.bat（Windows）或 start-mac.sh（macOS）。
 
 内部仍支持：
     python -m gitlab_oauth2_demo             # 启动 Web 控制台（默认端口 5173）
@@ -64,7 +64,7 @@ def main(argv=None) -> int:
 
     if not _has_only_port_args(argv):
         print("现在统一通过 Web 控制台使用，不再支持命令行模式参数。")
-        print("请直接运行 start.bat。")
+        print("请直接运行 start.bat（Windows）或 ./start-mac.sh（macOS）。")
         return 2
 
     port = _parse_port(argv)

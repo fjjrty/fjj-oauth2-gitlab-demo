@@ -29,10 +29,17 @@ gitlab_oauth2_demo/
 
 ## 快速启动
 
-只用这一个脚本：
+Windows：
 
 ```powershell
 .\start.bat
+```
+
+macOS：
+
+```bash
+chmod +x ./start-mac.sh
+./start-mac.sh
 ```
 
 启动后访问：
@@ -103,6 +110,7 @@ http://localhost:5173
 
 ## 更新记录
 
+- v2.0.1：新增 `start-mac.sh`，支持 macOS 直接启动 Web 控制台，并自动选择 Python 3.7+。
 - v2.0.0：**Live 页面重构为多用户模型**。从「全局单会话」改为「一个应用（client_id）+ 多个独立用户会话」：新增应用身份卡、「➕ 添加用户授权」、已授权用户列表（每人一张卡片、各自独立令牌与操作）。后端用 `_live_sessions`/`_live_states` 管理多会话，`/callback` 按 `state` 路由到对应用户，所有 live 操作接口改为按 `session_id` 定位用户；新增 `/api/live/users`、`/api/live/user`、`/api/live/forget-user` 接口。每个用户卡片支持换新令牌、按人精确撤销、展开查看各自数据与写操作演示，直观呈现 OAuth2「多用户」相对静态 Token 的价值。
 - v1.3.0：Live 页面授权成功后新增「令牌生命周期」面板（access_token / refresh_token / scope / 有效期倒计时 / 静默刷新次数）与「直接配 Token vs OAuth2」对比表；新增“🔄 换新令牌”（refresh_token 后台续期）和“🚫 撤销令牌”（/oauth/revoke 后立即验证失效）两个按钮，直观呈现 OAuth2 与静态 token 的核心差异。
 - v1.2.1：新增页面右上角“停止服务”按钮，避免 Windows 下 Ctrl+C 不好终止的问题。
